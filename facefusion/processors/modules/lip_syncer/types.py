@@ -6,7 +6,7 @@ from facefusion.types import AudioFrame, Mask, VisionFrame
 
 LipSyncerInputs = TypedDict('LipSyncerInputs',
 {
-	'reference_vision_frame' : VisionFrame,
+	'reference_vision_frames' : List[VisionFrame],
 	'source_vision_frames' : List[VisionFrame],
 	'source_voice_frame' : AudioFrame,
 	'target_vision_frames' : List[VisionFrame],
@@ -17,3 +17,9 @@ LipSyncerInputs = TypedDict('LipSyncerInputs',
 LipSyncerModel = Literal['edtalk_256', 'wav2lip_96', 'wav2lip_gan_96']
 
 LipSyncerWeight : TypeAlias = NDArray[Any]
+
+State = TypedDict('State',
+{
+	'lip_syncer_model' : LipSyncerModel,
+	'lip_syncer_weight' : float
+})

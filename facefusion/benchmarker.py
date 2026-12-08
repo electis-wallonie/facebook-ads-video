@@ -6,10 +6,9 @@ from time import perf_counter
 from typing import Iterator, List
 
 import facefusion.choices
-from facefusion import content_analyser, core, state_manager
-from facefusion.cli_helper import render_table
+from facefusion import content_analyser, core, face_store, process_manager, state_manager
+from facefusion.clis import cli_table
 from facefusion.download import conditional_download, resolve_download_url
-from facefusion.face_store import clear_faces
 from facefusion.filesystem import get_file_extension
 from facefusion.types import BenchmarkCycleSet
 from facefusion.vision import count_video_frame_total, detect_video_fps
@@ -36,7 +35,7 @@ def run() -> Iterator[List[BenchmarkCycleSet]]:
 	benchmark_cycle_count = state_manager.get_item('benchmark_cycle_count')
 
 	state_manager.init_item('source_paths', [ '.assets/examples/source.jpg', '.assets/examples/source.mp3' ])
-	state_manager.init_item('face_landmarker_score', 0)
+	state_manager.init_item('face_aligner_score', 0)
 	state_manager.init_item('temp_frame_format', 'bmp')
 	state_manager.init_item('output_audio_volume', 0)
 	state_manager.init_item('output_video_preset', 'ultrafast')
@@ -57,6 +56,8 @@ def cycle(cycle_count : int) -> BenchmarkCycleSet:
 	video_frame_total = count_video_frame_total(state_manager.get_item('target_path'))
 	state_manager.init_item('output_video_fps', detect_video_fps(state_manager.get_item('target_path')))
 
+	process_manager.start()
+
 	if state_manager.get_item('benchmark_mode') == 'warm':
 		core.conditional_process()
 
@@ -64,12 +65,14 @@ def cycle(cycle_count : int) -> BenchmarkCycleSet:
 		if state_manager.get_item('benchmark_mode') == 'cold':
 			content_analyser.analyse_image.cache_clear()
 			content_analyser.analyse_video.cache_clear()
-			clear_faces()
+			face_store.clear()
 
 		start_time = perf_counter()
 		core.conditional_process()
 		end_time = perf_counter()
 		process_times.append(end_time - start_time)
+
+	process_manager.end()
 
 	average_run = round(statistics.mean(process_times), 2)
 	fastest_run = round(min(process_times), 2)
@@ -108,4 +111,4 @@ def render() -> None:
 		benchmarks = benchmark
 
 	contents = [ list(benchmark_set.values()) for benchmark_set in benchmarks ]
-	render_table(headers, contents)
+	cli_table.render(headers, contents)

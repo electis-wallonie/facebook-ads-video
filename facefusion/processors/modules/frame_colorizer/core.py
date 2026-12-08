@@ -6,20 +6,20 @@ from typing import List
 import cv2
 import numpy
 
+import facefusion.capability_store
 import facefusion.choices
 import facefusion.jobs.job_manager
-import facefusion.jobs.job_store
 from facefusion import config, content_analyser, inference_manager, logger, state_manager, translator, video_manager, voice_extractor
 from facefusion.common_helper import create_int_metavar, is_macos
-from facefusion.download import conditional_download_hashes, conditional_download_sources, resolve_download_url
+from facefusion.download import conditional_download_files, resolve_download_url
 from facefusion.execution import has_execution_provider
-from facefusion.filesystem import in_directory, is_image, is_video, resolve_relative_path, same_file_extension
+from facefusion.filesystem import in_directory, is_image, is_video, resolve_relative_path
 from facefusion.processors.modules.frame_colorizer import choices as frame_colorizer_choices
 from facefusion.processors.modules.frame_colorizer.types import FrameColorizerInputs
-from facefusion.processors.types import ProcessorOutputs
+from facefusion.processors.types import ApplyStateItem, ProcessorOutputs
 from facefusion.program_helper import find_argument_group
 from facefusion.thread_helper import thread_semaphore
-from facefusion.types import ApplyStateItem, Args, DownloadScope, InferencePool, InferenceProvider, ModelOptions, ModelSet, ProcessMode, VisionFrame
+from facefusion.types import Args, DownloadScope, InferencePool, InferenceProvider, ModelOptions, ModelSet, ProcessMode, VisionFrame
 from facefusion.vision import blend_frame, read_static_image, read_static_video_frame, unpack_resolution
 
 
@@ -187,10 +187,33 @@ def get_model_options() -> ModelOptions:
 def register_args(program : ArgumentParser) -> None:
 	group_processors = find_argument_group(program, 'processors')
 	if group_processors:
-		group_processors.add_argument('--frame-colorizer-model', help = translator.get('help.model', __package__), default = config.get_str_value('processors', 'frame_colorizer_model', 'ddcolor'), choices = frame_colorizer_choices.frame_colorizer_models)
-		group_processors.add_argument('--frame-colorizer-size', help = translator.get('help.size', __package__), type = str, default = config.get_str_value('processors', 'frame_colorizer_size', '256x256'), choices = frame_colorizer_choices.frame_colorizer_sizes)
-		group_processors.add_argument('--frame-colorizer-blend', help = translator.get('help.blend', __package__), type = int, default = config.get_int_value('processors', 'frame_colorizer_blend', '100'), choices = frame_colorizer_choices.frame_colorizer_blend_range, metavar = create_int_metavar(frame_colorizer_choices.frame_colorizer_blend_range))
-		facefusion.jobs.job_store.register_step_keys([ 'frame_colorizer_model', 'frame_colorizer_blend', 'frame_colorizer_size' ])
+		facefusion.capability_store.register_capability_set(
+			[
+				group_processors.add_argument(
+					'--frame-colorizer-model',
+					help = translator.get('help.model', __package__),
+					default = config.get_str_value('processors.frame_colorizer', 'frame_colorizer_model', 'ddcolor'),
+					choices = frame_colorizer_choices.frame_colorizer_models
+				),
+				group_processors.add_argument(
+					'--frame-colorizer-size',
+					help = translator.get('help.size', __package__),
+					type = str,
+					default = config.get_str_value('processors.frame_colorizer', 'frame_colorizer_size', '256x256'),
+					choices = frame_colorizer_choices.frame_colorizer_sizes
+				),
+				group_processors.add_argument(
+					'--frame-colorizer-blend',
+					help = translator.get('help.blend', __package__),
+					type = int,
+					default = config.get_int_value('processors.frame_colorizer', 'frame_colorizer_blend', '100'),
+					choices = frame_colorizer_choices.frame_colorizer_blend_range,
+					metavar = create_int_metavar(frame_colorizer_choices.frame_colorizer_blend_range)
+				)
+			],
+			scopes = [ 'api', 'cli' ],
+			groups = [ 'frame_colorizer' ]
+		)
 
 
 def apply_args(args : Args, apply_state_item : ApplyStateItem) -> None:
@@ -211,26 +234,24 @@ def pre_check() -> bool:
 		if not common_module.pre_check():
 			return False
 
-	return conditional_download_hashes(model_hash_set) and conditional_download_sources(model_source_set)
+	return conditional_download_files(model_hash_set) and conditional_download_files(model_source_set)
 
 
 def pre_process(mode : ProcessMode) -> bool:
-	if mode in [ 'output', 'preview' ] and not is_image(state_manager.get_item('target_path')) and not is_video(state_manager.get_item('target_path')):
+	if mode == 'output' and not is_image(state_manager.get_item('target_path')) and not is_video(state_manager.get_item('target_path')):
 		logger.error(translator.get('choose_image_or_video_target') + translator.get('exclamation_mark'), __name__)
 		return False
-	if mode == 'output' and not in_directory(state_manager.get_item('output_path')):
-		logger.error(translator.get('specify_image_or_video_output') + translator.get('exclamation_mark'), __name__)
-		return False
-	if mode == 'output' and not same_file_extension(state_manager.get_item('target_path'), state_manager.get_item('output_path')):
-		logger.error(translator.get('match_target_and_output_extension') + translator.get('exclamation_mark'), __name__)
-		return False
+	if state_manager.get_item('workflow_mode') in [ 'audio-to-image:video', 'image-to-image', 'image-to-video' ]:
+		if mode == 'output' and not in_directory(state_manager.get_item('output_path')):
+			logger.error(translator.get('specify_image_or_video_output') + translator.get('exclamation_mark'), __name__)
+			return False
 	return True
 
 
 def post_process() -> None:
 	read_static_image.cache_clear()
 	read_static_video_frame.cache_clear()
-	video_manager.clear_video_pool()
+	video_manager.clear()
 
 	if state_manager.get_item('video_memory_strategy') in [ 'strict', 'moderate' ]:
 		clear_inference_pool()

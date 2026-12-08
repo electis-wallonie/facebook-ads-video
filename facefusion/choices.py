@@ -2,7 +2,7 @@ import logging
 from typing import List, Sequence, get_args
 
 from facefusion.common_helper import create_float_range, create_int_range
-from facefusion.types import Angle, AudioEncoder, AudioFormat, AudioTypeSet, BenchmarkMode, BenchmarkResolution, BenchmarkSet, DownloadProvider, DownloadProviderSet, DownloadScope, EncoderSet, ExecutionProvider, ExecutionProviderSet, FaceDetectorModel, FaceDetectorSet, FaceLandmarkerModel, FaceMaskArea, FaceMaskAreaSet, FaceMaskRegion, FaceMaskRegionSet, FaceMaskType, FaceOccluderModel, FaceParserModel, FaceSelectorGender, FaceSelectorMode, FaceSelectorOrder, FaceSelectorRace, Gender, ImageFormat, ImageTypeSet, JobStatus, LogLevel, LogLevelSet, Race, Score, TempFrameFormat, TempPixelFormat, UiWorkflow, VideoEncoder, VideoFormat, VideoMemoryStrategy, VideoPreset, VideoTypeSet, VoiceExtractorModel, WorkflowMode, WorkflowStrategy
+from facefusion.types import Angle, ApiSecurityStrategy, AudioEncoder, AudioFormat, AudioSet, BenchmarkMode, BenchmarkResolution, BenchmarkSet, Distance, DownloadProvider, DownloadProviderSet, DownloadScope, ExecutionProvider, ExecutionProviderSet, FaceAlignerModel, FaceDetectorModel, FaceDetectorSet, FaceMaskArea, FaceMaskAreaSet, FaceMaskRegion, FaceMaskRegionSet, FaceMaskType, FaceOccluderModel, FaceParserModel, FaceSelectorGender, FaceSelectorMode, FaceSelectorOrder, FaceSelectorRace, Gender, ImageEncoder, ImageFormat, ImageSet, JobStatus, LogCharacterSet, LogLevel, LogLevelSet, ProgressActionSet, Race, Score, TempFrameFormat, TempPixelFormat, VideoEncoder, VideoFormat, VideoMemoryStrategy, VideoPreset, VideoSet, VoiceExtractorModel, WorkflowMode, WorkflowStrategy
 
 face_detector_set : FaceDetectorSet =\
 {
@@ -13,7 +13,7 @@ face_detector_set : FaceDetectorSet =\
 	'yunet': [ '640x640' ]
 }
 face_detector_models : List[FaceDetectorModel] = list(get_args(FaceDetectorModel))
-face_landmarker_models : List[FaceLandmarkerModel] = list(get_args(FaceLandmarkerModel))
+face_aligner_models : List[FaceAlignerModel] = list(get_args(FaceAlignerModel))
 face_selector_modes : List[FaceSelectorMode] = list(get_args(FaceSelectorMode))
 face_selector_orders : List[FaceSelectorOrder] = list(get_args(FaceSelectorOrder))
 genders : List[Gender] = list(get_args(Gender))
@@ -47,52 +47,48 @@ face_mask_regions : List[FaceMaskRegion] = list(get_args(FaceMaskRegion))
 
 voice_extractor_models : List[VoiceExtractorModel] = list(get_args(VoiceExtractorModel))
 
-audio_type_set : AudioTypeSet =\
-{
-	'flac': 'audio/flac',
-	'm4a': 'audio/mp4',
-	'mp3': 'audio/mpeg',
-	'ogg': 'audio/ogg',
-	'opus': 'audio/opus',
-	'wav': 'audio/x-wav'
-}
-image_type_set : ImageTypeSet =\
-{
-	'bmp': 'image/bmp',
-	'jpeg': 'image/jpeg',
-	'png': 'image/png',
-	'tiff': 'image/tiff',
-	'webp': 'image/webp'
-}
-video_type_set : VideoTypeSet =\
-{
-	'avi': 'video/x-msvideo',
-	'm4v': 'video/mp4',
-	'mkv': 'video/x-matroska',
-	'mp4': 'video/mp4',
-	'mpeg': 'video/mpeg',
-	'mov': 'video/quicktime',
-	'mxf': 'application/mxf',
-	'webm': 'video/webm',
-	'wmv': 'video/x-ms-wmv'
-}
-workflow_modes : List[WorkflowMode] = list(get_args(WorkflowMode))
+workflow_modes : List[WorkflowMode] = [ 'auto', 'audio-to-image:frames', 'audio-to-image:video', 'image-to-image', 'image-to-video', 'image-to-video:frames' ]
 workflow_strategies : List[WorkflowStrategy] = list(get_args(WorkflowStrategy))
 
+audio_set : AudioSet =\
+{
+	'flac': 'flac',
+	'm4a': 'aac',
+	'mp3': 'libmp3lame',
+	'ogg': 'flac',
+	'opus': 'libopus',
+	'wav': 'pcm_s16le'
+}
+image_set : ImageSet =\
+{
+	'bmp': 'bmp',
+	'jpeg': 'mjpeg',
+	'png': 'png',
+	'tiff': 'tiff',
+	'webp': 'libwebp'
+}
+video_set : VideoSet =\
+{
+	'avi': 'mpeg4',
+	'm4v': 'libx264',
+	'mkv': 'libx264',
+	'mov': 'libx264',
+	'mp4': 'libx264',
+	'mpeg': 'mpeg1video',
+	'mxf': 'mpeg2video',
+	'webm': 'libvpx-vp9',
+	'wmv': 'msmpeg4'
+}
 audio_formats : List[AudioFormat] = list(get_args(AudioFormat))
 image_formats : List[ImageFormat] = list(get_args(ImageFormat))
 video_formats : List[VideoFormat] = list(get_args(VideoFormat))
 temp_frame_formats : List[TempFrameFormat] = list(get_args(TempFrameFormat))
 temp_pixel_formats : List[TempPixelFormat] = list(get_args(TempPixelFormat))
 
-output_audio_encoders : List[AudioEncoder] = list(get_args(AudioEncoder))
-output_video_encoders : List[VideoEncoder] = list(get_args(VideoEncoder))
-output_encoder_set : EncoderSet =\
-{
-	'audio': output_audio_encoders,
-	'video': output_video_encoders
-}
-output_video_presets : List[VideoPreset] = list(get_args(VideoPreset))
+audio_encoders : List[AudioEncoder] = list(get_args(AudioEncoder))
+image_encoders : List[ImageEncoder] = list(get_args(ImageEncoder))
+video_encoders : List[VideoEncoder] = list(get_args(VideoEncoder))
+video_presets : List[VideoPreset] = list(get_args(VideoPreset))
 
 benchmark_modes : List[BenchmarkMode] = list(get_args(BenchmarkMode))
 benchmark_set : BenchmarkSet =\
@@ -111,7 +107,6 @@ execution_provider_set : ExecutionProviderSet =\
 {
 	'cuda': 'CUDAExecutionProvider',
 	'tensorrt': 'TensorrtExecutionProvider',
-	'rocm': 'ROCMExecutionProvider',
 	'migraphx': 'MIGraphXExecutionProvider',
 	'coreml': 'CoreMLExecutionProvider',
 	'openvino': 'OpenVINOExecutionProvider',
@@ -144,6 +139,7 @@ download_providers : List[DownloadProvider] = list(get_args(DownloadProvider))
 download_scopes : List[DownloadScope] = list(get_args(DownloadScope))
 
 video_memory_strategies : List[VideoMemoryStrategy] = list(get_args(VideoMemoryStrategy))
+api_security_strategies : List[ApiSecurityStrategy] = list(get_args(ApiSecurityStrategy))
 
 log_level_set : LogLevelSet =\
 {
@@ -153,20 +149,36 @@ log_level_set : LogLevelSet =\
 	'debug': logging.DEBUG
 }
 log_levels : List[LogLevel] = list(get_args(LogLevel))
+log_character_set : LogCharacterSet =\
+{
+	'grey': '\033[38;5;244m',
+	'red': '\033[38;5;204m',
+	'reset': '\033[0m',
+	'white': '\033[38;5;250m',
+	'yellow': '\033[38;5;221m'
+}
 
-ui_workflows : List[UiWorkflow] = list(get_args(UiWorkflow))
+progress_action_set : ProgressActionSet =\
+{
+	'cursor_start': '\033[G',
+	'erase_line': '\033[K'
+}
+
 job_statuses : List[JobStatus] = list(get_args(JobStatus))
 
+api_session_limit_range : Sequence[int] = create_int_range(1, 32, 1)
+api_upload_limit_range : Sequence[int] = create_int_range(0, 1024, 32)
 benchmark_cycle_count_range : Sequence[int] = create_int_range(1, 10, 1)
 execution_thread_count_range : Sequence[int] = create_int_range(1, 32, 1)
 face_detector_margin_range : Sequence[int] = create_int_range(0, 100, 1)
 face_detector_angles : Sequence[Angle] = create_int_range(0, 270, 90)
 face_detector_score_range : Sequence[Score] = create_float_range(0.0, 1.0, 0.05)
-face_landmarker_score_range : Sequence[Score] = create_float_range(0.0, 1.0, 0.05)
+face_aligner_score_range : Sequence[Score] = create_float_range(0.0, 1.0, 0.05)
 face_mask_blur_range : Sequence[float] = create_float_range(0.0, 1.0, 0.05)
 face_mask_padding_range : Sequence[int] = create_int_range(0, 100, 1)
 face_selector_age_range : Sequence[int] = create_int_range(0, 100, 1)
-reference_face_distance_range : Sequence[float] = create_float_range(0.0, 1.0, 0.05)
+reference_match_distance_range : Sequence[Distance] = create_float_range(0.0, 1.0, 0.05)
+reference_group_distance_range : Sequence[Distance] = create_float_range(0.0, 1.0, 0.05)
 face_tracker_score_range : Sequence[Score] = create_float_range(0.0, 0.5, 0.05)
 target_frame_amount_range : Sequence[int] = create_int_range(0, 10, 1)
 output_image_quality_range : Sequence[int] = create_int_range(0, 100, 1)

@@ -5,21 +5,27 @@ import signal
 import sys
 from time import time
 
-from facefusion import benchmarker, cli_helper, content_analyser, hash_helper, logger, state_manager, translator
-from facefusion.args import apply_args, collect_job_args, reduce_job_args, reduce_step_args
-from facefusion.download import conditional_download_hashes, conditional_download_sources
+import facefusion.apis.core
+from facefusion import args_helper, benchmarker, content_analyser, content_store, face_store, hash_helper, inference_manager, logger, process_manager, session_context, session_manager, state_manager, translator, video_manager
+from facefusion.args_helper import apply_args
+from facefusion.clis import cli_table
+from facefusion.download import conditional_download_files
 from facefusion.exit_helper import hard_exit, signal_exit
-from facefusion.filesystem import get_file_extension, get_file_name, is_video, resolve_file_paths, resolve_file_pattern
+from facefusion.filesystem import get_file_extension
+from facefusion.filesystem import get_file_name, resolve_file_pattern
 from facefusion.jobs import job_helper, job_manager, job_runner
 from facefusion.jobs.job_list import compose_job_list
-from facefusion.processors.core import get_processors_modules
+from facefusion.processors.core import get_processors_modules, processors_pre_check, resolve_available_processors
 from facefusion.program import create_program
 from facefusion.program_helper import validate_args
-from facefusion.types import Args, ErrorCode, WorkflowMode
-from facefusion.workflows import image_to_image, image_to_video
+from facefusion.types import Args, ErrorCode, JobId, StepIndex
+from facefusion.workflows.core import detect_workflow_mode
+from facefusion.workflows.modules import audio_to_image, audio_to_image_as_frames, image_to_image, image_to_video, image_to_video_as_frames
 
 
 def cli() -> None:
+	state_manager.init()
+
 	if pre_check():
 		signal.signal(signal.SIGINT, signal_exit)
 		program = create_program()
@@ -30,6 +36,16 @@ def cli() -> None:
 
 			if state_manager.get_item('command'):
 				logger.init(state_manager.get_item('log_level'))
+
+				session_id = session_context.get_session_id()
+				session_manager.set_cli_session(session_id, session_manager.create_cli_session())
+
+				content_store.init()
+				face_store.init()
+				inference_manager.init()
+				process_manager.init()
+				video_manager.init()
+
 				route(args)
 			else:
 				program.print_help()
@@ -49,45 +65,45 @@ def route(args : Args) -> None:
 			hard_exit(2)
 		benchmarker.render()
 
-	if state_manager.get_item('command') in [ 'job-list', 'job-create', 'job-submit', 'job-submit-all', 'job-delete', 'job-delete-all', 'job-add-step', 'job-remix-step', 'job-insert-step', 'job-remove-step' ]:
-		if not job_manager.init_jobs(state_manager.get_item('jobs_path')):
+	if state_manager.get_item('command') == 'api':
+		if not common_pre_check() or not processors_pre_check() or not facefusion.apis.core.pre_check():
+			hard_exit(2)
+		if not job_manager.init_jobs(state_manager.get_jobs_path()):
+			hard_exit(1)
+
+		logger.info(translator.get('api_started').format(host = state_manager.get_item('api_host'), port = state_manager.get_item('api_port')), __name__)
+		server = facefusion.apis.core.create_server()
+		error_code = facefusion.apis.core.start_server(server)
+		hard_exit(error_code)
+
+	if state_manager.get_item('command') in [ 'job-list', 'job-create', 'job-submit', 'job-submit-all', 'job-delete', 'job-delete-all', 'job-add-step', 'job-insert-step', 'job-remove-step' ]:
+		if not job_manager.init_jobs(state_manager.get_jobs_path()):
 			hard_exit(1)
 		error_code = route_job_manager(args)
 		hard_exit(error_code)
 
 	if state_manager.get_item('command') == 'run':
-		import facefusion.uis.core as ui
-
-		if not common_pre_check() or not processors_pre_check():
-			hard_exit(2)
-		for ui_layout in ui.get_ui_layouts_modules(state_manager.get_item('ui_layouts')):
-			if not ui_layout.pre_check():
-				hard_exit(2)
-		ui.init()
-		ui.launch()
-
-	if state_manager.get_item('command') == 'headless-run':
-		if not job_manager.init_jobs(state_manager.get_item('jobs_path')):
+		if not job_manager.init_jobs(state_manager.get_jobs_path()):
 			hard_exit(1)
 		error_code = process_headless(args)
 		hard_exit(error_code)
 
 	if state_manager.get_item('command') == 'batch-run':
-		if not job_manager.init_jobs(state_manager.get_item('jobs_path')):
+		if not job_manager.init_jobs(state_manager.get_jobs_path()):
 			hard_exit(1)
 		error_code = process_batch(args)
 		hard_exit(error_code)
 
 	if state_manager.get_item('command') in [ 'job-run', 'job-run-all', 'job-retry', 'job-retry-all' ]:
-		if not job_manager.init_jobs(state_manager.get_item('jobs_path')):
+		if not job_manager.init_jobs(state_manager.get_jobs_path()):
 			hard_exit(1)
 		error_code = route_job_runner()
 		hard_exit(error_code)
 
 
 def pre_check() -> bool:
-	if sys.version_info < (3, 10):
-		logger.error(translator.get('python_not_supported').format(version = '3.10'), __name__)
+	if sys.version_info < (3, 13):
+		logger.error(translator.get('python_not_supported').format(version = '3.13'), __name__)
 		return False
 
 	for dependency in [ 'curl', 'ffmpeg', 'ffprobe' ]:
@@ -99,20 +115,13 @@ def pre_check() -> bool:
 
 def common_pre_check() -> bool:
 	content_analyser_content = inspect.getsource(content_analyser).encode()
-
-	return hash_helper.create_hash(content_analyser_content) == '068a6158'
-
-
-def processors_pre_check() -> bool:
-	for processor_module in get_processors_modules(state_manager.get_item('processors')):
-		if not processor_module.pre_check():
-			return False
-	return True
+	content_store_content = inspect.getsource(content_store).encode()
+	return hash_helper.create_hash(content_analyser_content) == 'd68caea8' and hash_helper.create_hash(content_store_content) == '77e47f71'
 
 
 def force_download() -> ErrorCode:
 	download_scope = state_manager.get_item('download_scope')
-	available_processors = [ get_file_name(file_path) for file_path in resolve_file_paths('facefusion/processors/modules') ]
+	available_processors = resolve_available_processors()
 	processor_modules = get_processors_modules(available_processors)
 	common_modules = []
 
@@ -128,7 +137,7 @@ def force_download() -> ErrorCode:
 				model_source_set = model.get('sources')
 
 				if model_hash_set and model_source_set:
-					if not conditional_download_hashes(model_hash_set) or not conditional_download_sources(model_source_set):
+					if not conditional_download_files(model_hash_set) or not conditional_download_files(model_source_set):
 						return 1
 
 	return 0
@@ -139,7 +148,7 @@ def route_job_manager(args : Args) -> ErrorCode:
 		job_headers, job_contents = compose_job_list(state_manager.get_item('job_status'))
 
 		if job_contents:
-			cli_helper.render_table(job_headers, job_contents)
+			cli_table.render(job_headers, job_contents)
 			return 0
 		return 1
 
@@ -179,7 +188,7 @@ def route_job_manager(args : Args) -> ErrorCode:
 		return 1
 
 	if state_manager.get_item('command') == 'job-add-step':
-		step_args = reduce_step_args(args)
+		step_args = args_helper.filter_cli_step_args(args)
 
 		if job_manager.add_step(state_manager.get_item('job_id'), step_args):
 			logger.info(translator.get('job_step_added').format(job_id = state_manager.get_item('job_id')), __name__)
@@ -187,17 +196,8 @@ def route_job_manager(args : Args) -> ErrorCode:
 		logger.error(translator.get('job_step_not_added').format(job_id = state_manager.get_item('job_id')), __name__)
 		return 1
 
-	if state_manager.get_item('command') == 'job-remix-step':
-		step_args = reduce_step_args(args)
-
-		if job_manager.remix_step(state_manager.get_item('job_id'), state_manager.get_item('step_index'), step_args):
-			logger.info(translator.get('job_remix_step_added').format(job_id = state_manager.get_item('job_id'), step_index = state_manager.get_item('step_index')), __name__)
-			return 0
-		logger.error(translator.get('job_remix_step_not_added').format(job_id = state_manager.get_item('job_id'), step_index = state_manager.get_item('step_index')), __name__)
-		return 1
-
 	if state_manager.get_item('command') == 'job-insert-step':
-		step_args = reduce_step_args(args)
+		step_args = args_helper.filter_cli_step_args(args)
 
 		if job_manager.insert_step(state_manager.get_item('job_id'), state_manager.get_item('step_index'), step_args):
 			logger.info(translator.get('job_step_inserted').format(job_id = state_manager.get_item('job_id'), step_index = state_manager.get_item('step_index')), __name__)
@@ -251,7 +251,7 @@ def route_job_runner() -> ErrorCode:
 
 def process_headless(args : Args) -> ErrorCode:
 	job_id = job_helper.suggest_job_id('headless')
-	step_args = reduce_step_args(args)
+	step_args = args_helper.filter_cli_step_args(args)
 
 	if job_manager.create_job(job_id) and job_manager.add_step(job_id, step_args) and job_manager.submit_job(job_id) and job_runner.run_job(job_id, process_step):
 		return 0
@@ -260,10 +260,9 @@ def process_headless(args : Args) -> ErrorCode:
 
 def process_batch(args : Args) -> ErrorCode:
 	job_id = job_helper.suggest_job_id('batch')
-	step_args = reduce_step_args(args)
-	job_args = reduce_job_args(args)
-	source_paths = resolve_file_pattern(job_args.get('source_pattern'))
-	target_paths = resolve_file_pattern(job_args.get('target_pattern'))
+	step_args = args_helper.filter_cli_step_args(args)
+	source_paths = resolve_file_pattern(step_args.get('source_pattern'))
+	target_paths = resolve_file_pattern(step_args.get('target_pattern'))
 
 	if job_manager.create_job(job_id):
 		if source_paths and target_paths:
@@ -272,7 +271,7 @@ def process_batch(args : Args) -> ErrorCode:
 				step_args['target_path'] = target_path
 
 				try:
-					step_args['output_path'] = job_args.get('output_pattern').format(index = index, source_name = get_file_name(source_path), target_name = get_file_name(target_path), target_extension = get_file_extension(target_path))
+					step_args['output_path'] = step_args.get('output_pattern').format(index = index, source_name = get_file_name(source_path), target_name = get_file_name(target_path), target_extension = get_file_extension(target_path))
 				except KeyError:
 					return 1
 
@@ -286,7 +285,7 @@ def process_batch(args : Args) -> ErrorCode:
 				step_args['target_path'] = target_path
 
 				try:
-					step_args['output_path'] = job_args.get('output_pattern').format(index = index, target_name = get_file_name(target_path), target_extension = get_file_extension(target_path))
+					step_args['output_path'] = step_args.get('output_pattern').format(index = index, target_name = get_file_name(target_path), target_extension = get_file_extension(target_path))
 				except KeyError:
 					return 1
 
@@ -297,16 +296,31 @@ def process_batch(args : Args) -> ErrorCode:
 	return 1
 
 
-def process_step(job_id : str, step_index : int, step_args : Args) -> bool:
+def process_step(job_id : JobId, step_index : StepIndex, step_args : Args) -> ErrorCode:
 	step_total = job_manager.count_step_total(job_id)
-	step_args.update(collect_job_args())
-	apply_args(step_args, state_manager.set_item)
+	session_id = session_context.get_session_id()
+	state_manager.clone_state()
+
+	video_manager.init()
+
+	cli_args = args_helper.extract_cli_args(state_manager.get_state())
+	args = cli_args.copy()
+	args.update(step_args)
+	apply_args(args, state_manager.set_item)
 
 	logger.info(translator.get('processing_step').format(step_current = step_index + 1, step_total = step_total), __name__)
-	if common_pre_check() and processors_pre_check():
-		error_code = conditional_process()
-		return error_code == 0
-	return False
+
+	try:
+		if common_pre_check() and processors_pre_check():
+			return conditional_process()
+		return 2
+
+	finally:
+		if process_manager.is_stopping():
+			logger.info(translator.get('processing_stopped'), __name__)
+
+		content_store.destroy(session_id)
+		video_manager.destroy(session_id)
 
 
 def conditional_process() -> ErrorCode:
@@ -315,25 +329,24 @@ def conditional_process() -> ErrorCode:
 	if state_manager.get_item('workflow_mode') == 'auto':
 		state_manager.set_item('workflow_mode', detect_workflow_mode())
 
-	if state_manager.get_item('workflow_mode') == detect_workflow_mode():
+	workflow_mode = state_manager.get_item('workflow_mode')
+
+	if workflow_mode == detect_workflow_mode():
 		for processor_module in get_processors_modules(state_manager.get_item('processors')):
 			if not processor_module.pre_process('output'):
 				return 2
 
-		if state_manager.get_item('workflow_mode') == 'image-to-image':
+		if workflow_mode == 'audio-to-image:video':
+			return audio_to_image.process(start_time)
+		if workflow_mode == 'audio-to-image:frames':
+			return audio_to_image_as_frames.process(start_time)
+		if workflow_mode == 'image-to-image':
 			return image_to_image.process(start_time)
-		if state_manager.get_item('workflow_mode') == 'image-to-video':
+		if workflow_mode == 'image-to-video':
 			return image_to_video.process(start_time)
+		if workflow_mode == 'image-to-video:frames':
+			return image_to_video_as_frames.process(start_time)
 
 		return 0
 
 	return 2
-
-
-def detect_workflow_mode() -> WorkflowMode:
-	if is_video(state_manager.get_item('target_path')):
-		return 'image-to-video'
-
-	return 'image-to-image'
-
-

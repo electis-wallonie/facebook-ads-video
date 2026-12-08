@@ -1,19 +1,19 @@
 import os
 import subprocess
+import time
 from functools import lru_cache
-from typing import List, Optional, Tuple
+from typing import List, Optional
 from urllib.parse import urlparse
-
-from tqdm import tqdm
 
 import facefusion.choices
 from facefusion import curl_builder, logger, process_manager, state_manager, translator
-from facefusion.filesystem import get_file_name, get_file_size, is_file, remove_file
+from facefusion.clis import cli_progress
+from facefusion.filesystem import get_file_extension, get_file_size, is_file, remove_file
 from facefusion.hash_helper import validate_hash
-from facefusion.types import Command, DownloadProvider, DownloadSet
+from facefusion.types import Buffer, Command, DownloadProvider, DownloadSet
 
 
-def open_curl(commands : List[Command]) -> subprocess.Popen[bytes]:
+def open_curl(commands : List[Command]) -> subprocess.Popen[Buffer]:
 	commands = curl_builder.run(commands)
 	return subprocess.Popen(commands, stdin = subprocess.PIPE, stdout = subprocess.PIPE)
 
@@ -26,21 +26,31 @@ def conditional_download(download_directory_path : str, urls : List[str]) -> Non
 		download_size = get_static_download_size(url)
 
 		if initial_size < download_size:
-			with tqdm(total = download_size, initial = initial_size, desc = translator.get('downloading'), unit = 'B', unit_scale = True, unit_divisor = 1024, ascii = ' =', disable = state_manager.get_item('log_level') in [ 'warn', 'error' ]) as progress:
-				commands = curl_builder.chain(
-					curl_builder.download(url, download_file_path),
-					curl_builder.set_timeout(5),
-					curl_builder.set_retry(5)
-				)
 
-				open_curl(commands)
-				current_size = initial_size
-				progress.set_postfix(download_providers = state_manager.get_item('download_providers'), file_name = download_file_name)
+			time_current = time.monotonic()
+			with process_manager.stage('download', translator.get('downloading'),
+			{
+				'unit': 'download',
+				'current': initial_size,
+				'total': download_size,
+				'description': 'file_name = ' + download_file_name,
+				'started_at': time_current,
+				'updated_at': time_current
+			}):
+				with cli_progress.create() as progress:
+					commands = curl_builder.chain(
+						curl_builder.download(url, download_file_path),
+						curl_builder.set_timeout(5),
+						curl_builder.set_retry(5)
+					)
+					open_curl(commands)
+					current_size = initial_size
 
-				while current_size < download_size:
-					if is_file(download_file_path):
-						current_size = get_file_size(download_file_path)
-						progress.update(current_size - progress.n)
+					while current_size < download_size:
+						if is_file(download_file_path):
+							current_size = get_file_size(download_file_path)
+							process_manager.seek(current_size)
+							progress.update()
 
 
 @lru_cache(maxsize = 64)
@@ -49,13 +59,13 @@ def get_static_download_size(url : str) -> int:
 		curl_builder.ping(url),
 		curl_builder.set_timeout(5)
 	)
-
 	process = open_curl(commands)
 	lines = reversed(process.stdout.readlines())
 
 	if process.wait() == 0:
 		for line in lines:
 			__line__ = line.decode().lower()
+
 			if 'content-length:' in __line__:
 				_, content_length = __line__.split('content-length:')
 				return int(content_length)
@@ -69,91 +79,52 @@ def ping_static_url(url : str) -> bool:
 		curl_builder.ping(url),
 		curl_builder.set_timeout(5)
 	)
-
 	process = open_curl(commands)
 	process.communicate()
 	return process.returncode == 0
 
 
-def conditional_download_hashes(hash_set : DownloadSet) -> bool:
-	hash_paths = [ hash_set.get(hash_key).get('path') for hash_key in hash_set.keys() ]
-
+def conditional_download_files(file_set : DownloadSet) -> bool:
+	process_state = process_manager.get_state()
 	process_manager.check()
-	_, invalid_hash_paths = validate_hash_paths(hash_paths)
-	if invalid_hash_paths:
-		for index in hash_set:
-			if hash_set.get(index).get('path') in invalid_hash_paths:
-				invalid_hash_url = hash_set.get(index).get('url')
-				if invalid_hash_url:
-					download_directory_path = os.path.dirname(hash_set.get(index).get('path'))
-					conditional_download(download_directory_path, [ invalid_hash_url ])
 
-	valid_hash_paths, invalid_hash_paths = validate_hash_paths(hash_paths)
+	for file in file_set.values():
+		file_url = file.get('url')
+		file_path = file.get('path')
 
-	for valid_hash_path in valid_hash_paths:
-		valid_hash_file_name = get_file_name(valid_hash_path)
-		logger.debug(translator.get('validating_hash_succeeded').format(hash_file_name = valid_hash_file_name), __name__)
-	for invalid_hash_path in invalid_hash_paths:
-		invalid_hash_file_name = get_file_name(invalid_hash_path)
-		logger.error(translator.get('validating_hash_failed').format(hash_file_name = invalid_hash_file_name), __name__)
+		if not validate_file(file_path) and file_url:
+			conditional_download(os.path.dirname(file_path), [ file_url ])
 
-	process_manager.end()
-	return not invalid_hash_paths
+	is_valid = conditional_validate_files(file_set)
+
+	if process_manager.is_checking():
+		process_manager.set_state(process_state)
+
+	return is_valid
 
 
-def conditional_download_sources(source_set : DownloadSet) -> bool:
-	source_paths = [ source_set.get(source_key).get('path') for source_key in source_set.keys() ]
+def conditional_validate_files(file_set : DownloadSet) -> bool:
+	for file in file_set.values():
+		file_path = file.get('path')
+		file_name = os.path.basename(file_path)
 
-	process_manager.check()
-	_, invalid_source_paths = validate_source_paths(source_paths)
-	if invalid_source_paths:
-		for index in source_set:
-			if source_set.get(index).get('path') in invalid_source_paths:
-				invalid_source_url = source_set.get(index).get('url')
-				if invalid_source_url:
-					download_directory_path = os.path.dirname(source_set.get(index).get('path'))
-					conditional_download(download_directory_path, [ invalid_source_url ])
+		if not validate_file(file_path):
+			logger.error(translator.get('validating_file_failed').format(file_name = file_name), __name__)
 
-	valid_source_paths, invalid_source_paths = validate_source_paths(source_paths)
+			if remove_file(file_path):
+				logger.error(translator.get('deleting_corrupt_file').format(file_name = file_name), __name__)
 
-	for valid_source_path in valid_source_paths:
-		valid_source_file_name = get_file_name(valid_source_path)
-		logger.debug(translator.get('validating_source_succeeded').format(source_file_name = valid_source_file_name), __name__)
-	for invalid_source_path in invalid_source_paths:
-		invalid_source_file_name = get_file_name(invalid_source_path)
-		logger.error(translator.get('validating_source_failed').format(source_file_name = invalid_source_file_name), __name__)
+			return False
 
-		if remove_file(invalid_source_path):
-			logger.error(translator.get('deleting_corrupt_source').format(source_file_name = invalid_source_file_name), __name__)
+		logger.debug(translator.get('validating_file_succeeded').format(file_name = file_name), __name__)
 
-	process_manager.end()
-	return not invalid_source_paths
+	return True
 
 
-def validate_hash_paths(hash_paths : List[str]) -> Tuple[List[str], List[str]]:
-	valid_hash_paths = []
-	invalid_hash_paths = []
-
-	for hash_path in hash_paths:
-		if is_file(hash_path):
-			valid_hash_paths.append(hash_path)
-		else:
-			invalid_hash_paths.append(hash_path)
-
-	return valid_hash_paths, invalid_hash_paths
-
-
-def validate_source_paths(source_paths : List[str]) -> Tuple[List[str], List[str]]:
-	valid_source_paths = []
-	invalid_source_paths = []
-
-	for source_path in source_paths:
-		if validate_hash(source_path):
-			valid_source_paths.append(source_path)
-		else:
-			invalid_source_paths.append(source_path)
-
-	return valid_source_paths, invalid_source_paths
+def validate_file(file_path : str) -> bool:
+	if get_file_extension(file_path) == '.hash':
+		return is_file(file_path)
+	return validate_hash(file_path)
 
 
 def resolve_download_url(base_name : str, file_name : str) -> Optional[str]:
@@ -161,6 +132,7 @@ def resolve_download_url(base_name : str, file_name : str) -> Optional[str]:
 
 	for download_provider in download_providers:
 		download_url = resolve_download_url_by_provider(download_provider, base_name, file_name)
+
 		if download_url:
 			return download_url
 

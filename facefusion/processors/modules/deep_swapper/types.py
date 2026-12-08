@@ -6,7 +6,7 @@ from facefusion.types import Mask, VisionFrame
 
 DeepSwapperInputs = TypedDict('DeepSwapperInputs',
 {
-	'reference_vision_frame' : VisionFrame,
+	'reference_vision_frames' : List[VisionFrame],
 	'source_vision_frames' : List[VisionFrame],
 	'target_vision_frames' : List[VisionFrame],
 	'temp_vision_frame' : VisionFrame,
@@ -16,3 +16,9 @@ DeepSwapperInputs = TypedDict('DeepSwapperInputs',
 DeepSwapperModel : TypeAlias = str
 
 DeepSwapperMorph : TypeAlias = NDArray[Any]
+
+State = TypedDict('State',
+{
+	'deep_swapper_model' : DeepSwapperModel,
+	'deep_swapper_morph' : int
+})

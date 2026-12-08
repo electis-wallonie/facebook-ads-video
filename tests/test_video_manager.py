@@ -3,19 +3,24 @@ import tempfile
 import numpy
 import pytest
 
-from facefusion import ffmpeg, ffmpeg_builder, process_manager, state_manager
+from facefusion import ffmpeg, ffmpeg_builder, process_manager, session_context, state_manager
 from facefusion.common_helper import is_linux, is_macos, is_windows
 from facefusion.download import conditional_download
 from facefusion.ffprobe import extract_video_metadata
 from facefusion.frame_store import get_frame_store
 from facefusion.temp_helper import create_temp_directory, get_temp_file_path
-from facefusion.video_manager import clear_video_pool, close_video_reader, close_video_writer, collect_video_frames, conditional_seek_video_reader, drain_video_reader, get_reader, get_writer, read_video_frame, read_video_frames, seek_video_reader, write_video_frame
-from .helper import get_test_example_file, get_test_examples_directory
+from facefusion.video_manager import clear, close_video_reader, close_video_writer, collect_video_frames, conditional_seek_video_reader, drain_video_reader, get_reader, get_writer, init, read_video_frame, read_video_frames, seek_video_reader, write_video_frame
+from tests.assert_helper import get_test_example_file, get_test_examples_directory
 
 
 @pytest.fixture(scope = 'module', autouse = True)
 def before_all() -> None:
+	state_manager.init()
+
 	process_manager.start()
+
+	init()
+
 	conditional_download(get_test_examples_directory(),
 	[
 		'https://github.com/facefusion/facefusion-assets/releases/download/examples-3.0.0/target-240p.mp4'
@@ -28,19 +33,35 @@ def before_all() -> None:
 				ffmpeg_builder.set_video_fps(video_fps),
 				ffmpeg_builder.set_output(get_test_example_file('target-240p-' + str(video_fps) + 'fps.mp4'))
 			)
-		)
+		).wait()
 
 	state_manager.init_item('temp_path', tempfile.gettempdir())
 	state_manager.init_item('temp_frame_format', 'png')
+	state_manager.init_item('temp_pixel_format', 'bgr24')
 	state_manager.init_item('output_video_encoder', 'libx264')
 	state_manager.init_item('output_video_quality', 80)
 	state_manager.init_item('output_video_preset', 'veryfast')
-	state_manager.init_item('temp_pixel_format', 'bgr24')
 
 
 @pytest.fixture(scope = 'function', autouse = True)
 def before_each() -> None:
-	clear_video_pool()
+	clear()
+
+
+def test_init() -> None:
+	local_id = session_context.resolve_local_id()
+	video_reader = get_reader(get_test_example_file('target-240p-25fps.mp4'), 'read_video_frame')
+
+	session_context.set_session_id('session-a')
+	state_manager.init()
+	init()
+
+	assert not get_reader(get_test_example_file('target-240p-25fps.mp4'), 'read_video_frame').get('id') == video_reader.get('id')
+
+	clear()
+	session_context.set_session_id(local_id)
+
+	assert get_reader(get_test_example_file('target-240p-25fps.mp4'), 'read_video_frame') is video_reader
 
 
 def test_get_reader() -> None:
@@ -59,26 +80,26 @@ def test_conditional_seek_video_reader() -> None:
 	video_reader = get_reader(get_test_example_file('target-240p-25fps.mp4'), 'read_video_frame')
 	video_frames = {}
 
-	for frame_number in range(30):
-		video_frames[frame_number] = read_video_frame(video_reader)
+	for frame_index in range(30):
+		video_frames[frame_index] = read_video_frame(video_reader)
 
-	for frame_number in [ 5, 17, 29 ]:
-		conditional_seek_video_reader(video_reader, frame_number)
+	for frame_index in [ 5, 17, 29 ]:
+		conditional_seek_video_reader(video_reader, frame_index)
 
-		assert numpy.array_equal(read_video_frame(video_reader), video_frames.get(frame_number)) is True
+		assert numpy.array_equal(read_video_frame(video_reader), video_frames.get(frame_index)) is True
 
 
 def test_seek_video_reader() -> None:
 	video_reader = get_reader(get_test_example_file('target-240p-25fps.mp4'), 'read_video_frame')
 	video_frames = {}
 
-	for frame_number in range(30):
-		video_frames[frame_number] = read_video_frame(video_reader)
+	for frame_index in range(30):
+		video_frames[frame_index] = read_video_frame(video_reader)
 
-	for frame_number in [ 5, 17, 29 ]:
-		seek_video_reader(video_reader, frame_number)
+	for frame_index in [ 5, 17, 29 ]:
+		seek_video_reader(video_reader, frame_index)
 
-		assert numpy.array_equal(read_video_frame(video_reader), video_frames.get(frame_number)) is True
+		assert numpy.array_equal(read_video_frame(video_reader), video_frames.get(frame_index)) is True
 
 
 def test_drain_video_reader() -> None:
@@ -86,7 +107,7 @@ def test_drain_video_reader() -> None:
 
 	drain_video_reader(video_reader, 10)
 
-	assert video_reader.get('frame_number') == 10
+	assert video_reader.get('frame_index') == 10
 
 	vision_frame = read_video_frame(video_reader)
 	seek_video_reader(video_reader, 10)
@@ -98,7 +119,7 @@ def test_read_video_frame() -> None:
 	video_reader = get_reader(get_test_example_file('target-240p-25fps.mp4'), 'read_video_frame')
 
 	assert read_video_frame(video_reader).shape == (226, 426, 3)
-	assert video_reader.get('frame_number') == 1
+	assert video_reader.get('frame_index') == 1
 
 	seek_video_reader(video_reader, 269)
 
@@ -111,10 +132,10 @@ def test_read_video_frames() -> None:
 
 	assert sorted(read_video_frames(video_reader, 0, 4)) == [ 0, 1, 2, 3, 4 ]
 
-	frame_number = video_reader.get('frame_number')
+	frame_index = video_reader.get('frame_index')
 
 	assert sorted(read_video_frames(video_reader, 1, 3)) == [ 1, 2, 3 ]
-	assert video_reader.get('frame_number') == frame_number
+	assert video_reader.get('frame_index') == frame_index
 
 	read_video_frames(video_reader, 21, 25)
 
@@ -129,7 +150,7 @@ def test_collect_video_frames() -> None:
 	collect_video_frames(video_reader, 20, 24)
 
 	assert sorted(get_frame_store(video_reader.get('id'))) == [ 20, 21, 22, 23, 24 ]
-	assert video_reader.get('frame_number') == 25
+	assert video_reader.get('frame_index') == 25
 
 
 def test_close_video_reader() -> None:
@@ -147,7 +168,7 @@ def test_close_video_reader() -> None:
 
 def test_get_writer() -> None:
 	target_path = get_test_example_file('target-240p-25fps.mp4')
-	create_temp_directory(target_path)
+	create_temp_directory(state_manager.get_temp_path(), target_path)
 	video_writer = get_writer(target_path, 25.0, (426, 226), (426, 226), 25.0)
 
 	assert get_writer(target_path, 25.0, (426, 226), (426, 226), 25.0) is video_writer
@@ -155,16 +176,16 @@ def test_get_writer() -> None:
 
 def test_write_video_frame() -> None:
 	target_path = get_test_example_file('target-240p-25fps.mp4')
-	create_temp_directory(target_path)
+	create_temp_directory(state_manager.get_temp_path(), target_path)
 	video_reader = get_reader(target_path, 'read_video_frame')
 	video_writer = get_writer(target_path, 25.0, (426, 226), (426, 226), 25.0)
 
-	for frame_number in range(25):
+	for frame_index in range(25):
 		write_video_frame(video_writer, read_video_frame(video_reader))
 
 	assert close_video_writer(video_writer) is True
 
-	video_metadata = extract_video_metadata(get_temp_file_path(target_path))
+	video_metadata = extract_video_metadata(get_temp_file_path(state_manager.get_temp_path(), target_path))
 
 	assert video_metadata.get('duration') == 1.0
 	assert video_metadata.get('frame_total') == 25
@@ -175,7 +196,7 @@ def test_write_video_frame() -> None:
 
 def test_close_video_writer() -> None:
 	target_path = get_test_example_file('target-240p-30fps.mp4')
-	create_temp_directory(target_path)
+	create_temp_directory(state_manager.get_temp_path(), target_path)
 	video_reader = get_reader(target_path, 'read_video_frame')
 	video_writer = get_writer(target_path, 30.0, (426, 226), (426, 226), 30.0)
 
@@ -184,15 +205,15 @@ def test_close_video_writer() -> None:
 	assert close_video_writer(video_writer) is True
 
 
-def test_clear_video_pool() -> None:
+def test_clear() -> None:
 	target_path = get_test_example_file('target-240p-25fps.mp4')
-	create_temp_directory(target_path)
+	create_temp_directory(state_manager.get_temp_path(), target_path)
 	video_reader = get_reader(target_path, 'select_video_frames')
 	video_writer = get_writer(target_path, 25.0, (426, 226), (426, 226), 25.0)
 
 	read_video_frames(video_reader, 0, 4)
 	write_video_frame(video_writer, read_video_frame(video_reader))
-	clear_video_pool()
+	clear()
 
 	if is_windows():
 		assert video_reader.get('process').returncode == 1

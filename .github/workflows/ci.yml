@@ -8,12 +8,13 @@ jobs:
   steps:
   - name: Checkout
     uses: actions/checkout@v4
-  - name: Set up Python 3.12
+  - name: Set up Python 3.13
     uses: actions/setup-python@v5
     with:
-     python-version: '3.12'
+     python-version: '3.13'
   - run: pip install flake8
   - run: pip install flake8-import-order
+  - run: pip install flake8-quotes
   - run: pip install mypy
   - run: flake8 facefusion.py install.py
   - run: flake8 facefusion tests
@@ -29,29 +30,58 @@ jobs:
     uses: actions/checkout@v4
   - name: Set up FFmpeg
     uses: AnimMouse/setup-ffmpeg@v1
-  - name: Set up Python 3.12
+  - name: Set up Python 3.13
     uses: actions/setup-python@v5
     with:
-     python-version: '3.12'
+     python-version: '3.13'
   - run: python install.py default --skip-conda
   - run: pip install pytest
-  - run: pytest
+  - run: pip install pytest-asyncio
+  - run: pip install pytest-mock
+  - run: pip install httpx2
+  - run: pip install python-multipart
+  - run: pytest -o python_files='test_*.py'
+ integrate:
+  strategy:
+   matrix:
+    os: [ macos-latest, ubuntu-latest, windows-latest ]
+  runs-on: ${{ matrix.os }}
+  steps:
+  - name: Checkout
+    uses: actions/checkout@v4
+  - name: Set up FFmpeg
+    uses: AnimMouse/setup-ffmpeg@v1
+  - name: Set up Python 3.13
+    uses: actions/setup-python@v5
+    with:
+     python-version: '3.13'
+  - run: python install.py default --skip-conda
+  - run: pip install pytest
+  - run: pip install pytest-asyncio
+  - run: pip install pytest-mock
+  - run: pip install httpx2
+  - run: pip install python-multipart
+  - run: pytest -o python_files='integrate_*.py'
  report:
-  needs: test
+  needs: [ test, integrate ]
   runs-on: ubuntu-latest
   steps:
   - name: Checkout
     uses: actions/checkout@v4
   - name: Set up FFmpeg
     uses: AnimMouse/setup-ffmpeg@v1
-  - name: Set up Python 3.12
+  - name: Set up Python 3.13
     uses: actions/setup-python@v5
     with:
-     python-version: '3.12'
+     python-version: '3.13'
   - run: python install.py default --skip-conda
   - run: pip install coveralls
   - run: pip install pytest
   - run: pip install pytest-cov
+  - run: pip install pytest-asyncio
+  - run: pip install pytest-mock
+  - run: pip install httpx2
+  - run: pip install python-multipart
   - run: pytest tests --cov facefusion
   - run: coveralls --service github
     env:

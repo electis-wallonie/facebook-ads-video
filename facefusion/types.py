@@ -1,7 +1,10 @@
+import asyncio
+import ctypes
 import subprocess
 from collections import namedtuple
+from datetime import datetime
 from threading import Lock
-from typing import Any, Callable, Dict, List, Literal, NotRequired, Optional, Tuple, TypeAlias, TypedDict
+from typing import Any, Callable, Dict, List, Literal, NotRequired, Optional, Tuple, TypeAlias, TypedDict, Union
 
 import cv2
 import numpy
@@ -10,6 +13,7 @@ from onnxruntime import InferenceSession
 
 Scale : TypeAlias = float
 Score : TypeAlias = float
+Distance : TypeAlias = float
 Angle : TypeAlias = int
 
 Detection : TypeAlias = NDArray[Any]
@@ -28,7 +32,7 @@ FaceLandmarkSet = TypedDict('FaceLandmarkSet',
 FaceScoreSet = TypedDict('FaceScoreSet',
 {
 	'detector' : Score,
-	'landmarker' : Score
+	'aligner' : Score
 })
 Embedding : TypeAlias = NDArray[numpy.float64]
 
@@ -64,7 +68,7 @@ Language = Literal['en']
 Locales : TypeAlias = Dict[Language, Dict[str, Any]]
 LocalePoolSet : TypeAlias = Dict[str, Locales]
 
-WorkflowMode = Literal['auto', 'image-to-image', 'image-to-video']
+WorkflowMode = Literal['auto', 'audio-to-image:frames', 'audio-to-image:video', 'image-to-image', 'image-to-video', 'image-to-video:frames']
 WorkflowStrategy = Literal['disk', 'memory']
 
 CameraCaptureSet : TypeAlias = Dict[str, cv2.VideoCapture]
@@ -76,15 +80,18 @@ CameraPoolSet = TypedDict('CameraPoolSet',
 ColorMode = Literal['rgb', 'rgba']
 ColorSpace = Literal['bt601', 'bt709', 'bt2020']
 ColorTransfer : TypeAlias = str
+
 VisionFrame : TypeAlias = NDArray[Any]
-Mask : TypeAlias = NDArray[Any]
-Points : TypeAlias = NDArray[Any]
-Distance : TypeAlias = NDArray[Any]
-Matrix : TypeAlias = NDArray[Any]
+VisionFrameSet : TypeAlias = Dict[int, VisionFrame]
+
 Anchors : TypeAlias = NDArray[Any]
+Points : TypeAlias = NDArray[Any]
+Offsets : TypeAlias = NDArray[Any]
+Mask : TypeAlias = NDArray[Any]
+AffineMatrix : TypeAlias = NDArray[Any]
+DistanceMatrix : TypeAlias = NDArray[Any]
 Translation : TypeAlias = NDArray[Any]
 
-AudioBuffer : TypeAlias = bytes
 Audio : TypeAlias = NDArray[Any]
 AudioChunk : TypeAlias = NDArray[Any]
 AudioFrame : TypeAlias = NDArray[Any]
@@ -98,14 +105,219 @@ BitRate : TypeAlias = int
 SampleRate : TypeAlias = int
 Fps : TypeAlias = float
 Duration : TypeAlias = float
+Timestamp : TypeAlias = int
+Color : TypeAlias = Tuple[int, int, int, int]
+Space : TypeAlias = Tuple[int, int, int, int]
+Map : TypeAlias = str
+Resolution : TypeAlias = Tuple[int, int]
+Orientation = Literal['landscape', 'portrait']
+
+AudioCodec : TypeAlias = Literal['opus']
+VideoCodec : TypeAlias = Literal['av1', 'vp8', 'vp9']
+
+AomVideoCodec : TypeAlias = Literal['av1']
+VxpVideoCodec : TypeAlias = Literal['vp8', 'vp9']
+
+AomEncoder : TypeAlias = ctypes.Array[ctypes.c_char]
+AomDecoder : TypeAlias = ctypes.Array[ctypes.c_char]
+OpusEncoder : TypeAlias = ctypes.c_void_p
+OpusDecoder : TypeAlias = ctypes.c_void_p
+VpxEncoder : TypeAlias = ctypes.Array[ctypes.c_char]
+VpxDecoder : TypeAlias = ctypes.Array[ctypes.c_char]
 
 Buffer : TypeAlias = bytes
-VisionFrameSet : TypeAlias = Dict[int, VisionFrame]
-Color : TypeAlias = Tuple[int, int, int, int]
-Padding : TypeAlias = Tuple[int, int, int, int]
-Margin : TypeAlias = Tuple[int, int, int, int]
-Orientation = Literal['landscape', 'portrait']
-Resolution : TypeAlias = Tuple[int, int]
+BufferPack = TypedDict('BufferPack',
+{
+	'buffer' : Buffer,
+	'resolution' : Resolution
+})
+
+FrameHandler : TypeAlias = Callable[[Buffer, Timestamp], None]
+
+Args : TypeAlias = Dict[str, Any]
+
+Choice : TypeAlias = Union[int | str]
+Scope : TypeAlias = Literal['api', 'cli', 'sys']
+Group : TypeAlias = str
+
+Capability = TypedDict('Capability',
+{
+	'default' : Any,
+	'groups' : List[Group],
+	'choices' : NotRequired[List[Choice]]
+})
+CapabilitySet : TypeAlias = Dict[str, Capability]
+CapabilityStore = TypedDict('CapabilityStore',
+{
+	'api' : CapabilitySet,
+	'cli' : CapabilitySet,
+	'sys' : CapabilitySet
+})
+CapabilityGroup : TypeAlias = Dict[Group, CapabilitySet]
+
+Content : TypeAlias = Dict[str, Any]
+Body : TypeAlias = Any
+
+Token : TypeAlias = str
+SessionId : TypeAlias = str
+
+Websocket : TypeAlias = Any
+WebsocketChannel : TypeAlias = str
+EventLoop : TypeAlias = asyncio.AbstractEventLoop
+SessionWebsocket = TypedDict('SessionWebsocket',
+{
+	'websocket' : Websocket,
+	'event_loop' : EventLoop
+})
+SessionWebsocketSet : TypeAlias = Dict[WebsocketChannel, List[SessionWebsocket]]
+
+HttpTask : TypeAlias = asyncio.Task[Any]
+HttpChannel : TypeAlias = str
+SessionHttp = TypedDict('SessionHttp',
+{
+	'task' : HttpTask,
+	'event_loop' : EventLoop
+})
+SessionHttpSet : TypeAlias = Dict[HttpChannel, List[SessionHttp]]
+
+ApiSession = TypedDict('ApiSession',
+{
+	'access_token' : Token,
+	'refresh_token' : Token,
+	'created_at' : datetime,
+	'expires_at' : datetime
+})
+CliSession = TypedDict('CliSession',
+{
+	'owner_id' : SessionId,
+	'created_at' : datetime
+})
+
+StoreContent : TypeAlias = Any
+Store = TypedDict('Store',
+{
+	'__init__' : StoreContent,
+	'content_set' : Dict[SessionId, StoreContent]
+})
+
+Command : TypeAlias = str
+CommandSet : TypeAlias = Dict[str, List[Command]]
+
+WarpTemplate = Literal['arcface_112_v1', 'arcface_112_v2', 'arcface_128', 'dfl_whole_face', 'ffhq_512', 'mtcnn_512', 'styleganex_384']
+WarpTemplateSet : TypeAlias = Dict[WarpTemplate, NDArray[Any]]
+
+ErrorCode = Literal[0, 1, 2, 3, 4]
+LogLevel = Literal['error', 'warn', 'info', 'debug']
+LogLevelSet : TypeAlias = Dict[LogLevel, int]
+
+LogColor = Literal['grey', 'red', 'reset', 'white', 'yellow']
+LogCharacterSet : TypeAlias = Dict[LogColor, str]
+LogGroup = TypedDict('LogGroup',
+{
+	'label' : str,
+	'color' : LogColor
+})
+LogLine = TypedDict('LogLine',
+{
+	'group_label' : str,
+	'module_name' : str,
+	'message' : str
+})
+LogExtra = TypedDict('LogExtra',
+{
+	'module_names' : List[str],
+	'log_group' : LogGroup
+})
+
+ProgressAction = Literal['cursor_start', 'erase_line']
+ProgressActionSet : TypeAlias = Dict[ProgressAction, str]
+ProgressUnit = Literal['percent', 'frame', 'download']
+Progress = TypedDict('Progress',
+{
+	'unit' : ProgressUnit,
+	'current' : int,
+	'total' : NotRequired[int],
+	'description' : NotRequired[str],
+	'started_at' : float,
+	'updated_at' : float,
+	'ended_at' : NotRequired[float]
+})
+
+StageType = Literal['check', 'download', 'upload', 'analyse', 'copy', 'extract', 'spawn', 'infer', 'merge', 'finalize', 'serve', 'stream']
+Stage = TypedDict('Stage',
+{
+	'type' : StageType,
+	'title' : str,
+	'progress' : Progress
+})
+
+ProcessMode = Literal['output', 'stream']
+ProcessState = Literal['checking', 'processing', 'stopping', 'pending']
+Process = TypedDict('Process',
+{
+	'status' : ProcessState,
+	'stages' : List[Stage]
+})
+ProcessSet = TypedDict('ProcessSet',
+{
+	'session' : Process,
+	'fork' : NotRequired[Process]
+})
+
+TableHeader : TypeAlias = str
+TableContent : TypeAlias = Any
+
+FaceDetectorModel = Literal['many', 'retinaface', 'scrfd', 'yolo_face', 'yunet']
+FaceAlignerModel = Literal['many', '2dfan4', 'hrffa', 'peppa_wutz']
+FaceDetectorSet : TypeAlias = Dict[FaceDetectorModel, List[str]]
+FaceSelectorMode = Literal['many', 'one', 'reference']
+FaceSelectorOrder = Literal['left-right', 'right-left', 'top-bottom', 'bottom-top', 'small-large', 'large-small', 'best-worst', 'worst-best']
+FacePointer = TypedDict('FacePointer',
+{
+	'frame_index' : int,
+	'face_position' : int
+})
+FacePointerSet : TypeAlias = Dict[int, List[FacePointer]]
+FaceSelectorMap = TypedDict('FaceSelectorMap',
+{
+	'source_face_pointers' : List[FacePointer],
+	'reference_face_pointers' : List[FacePointer]
+})
+FaceOccluderModel = Literal['many', 'xseg_1', 'xseg_2', 'xseg_3']
+FaceParserModel = Literal['bisenet_resnet_18', 'bisenet_resnet_34']
+FaceMaskType = Literal['box', 'occlusion', 'area', 'region']
+FaceMaskArea = Literal['upper-face', 'lower-face', 'mouth']
+FaceMaskRegion = Literal['skin', 'left-eyebrow', 'right-eyebrow', 'left-eye', 'right-eye', 'glasses', 'nose', 'mouth', 'upper-lip', 'lower-lip']
+FaceMaskRegionSet : TypeAlias = Dict[FaceMaskRegion, int]
+FaceMaskAreaSet : TypeAlias = Dict[FaceMaskArea, List[int]]
+
+VoiceExtractorModel = Literal['kim_vocal_1', 'kim_vocal_2', 'uvr_mdxnet']
+
+AudioFormat = Literal['flac', 'm4a', 'mp3', 'ogg', 'opus', 'wav']
+ImageFormat = Literal['bmp', 'jpeg', 'png', 'tiff', 'webp']
+VideoFormat = Literal['avi', 'm4v', 'mkv', 'mov', 'mp4', 'mpeg', 'mxf', 'webm', 'wmv']
+TempFrameFormat = Literal['bmp', 'jpeg', 'png', 'tiff']
+TempPixelFormat = Literal['bgr24', 'bgra']
+
+FrameSet : TypeAlias = Dict[int, str]
+
+AudioEncoder = Literal['flac', 'aac', 'libmp3lame', 'libopus', 'libvorbis', 'pcm_s16le', 'pcm_s32le']
+ImageEncoder = Literal['bmp', 'mjpeg', 'png', 'tiff', 'libwebp']
+VideoEncoder = Literal['libx264', 'libx264rgb', 'libx265', 'libvpx-vp9', 'h264_nvenc', 'hevc_nvenc', 'h264_amf', 'hevc_amf', 'h264_qsv', 'hevc_qsv', 'h264_videotoolbox', 'hevc_videotoolbox', 'rawvideo']
+AudioSet : TypeAlias = Dict[AudioFormat, str]
+ImageSet : TypeAlias = Dict[ImageFormat, str]
+VideoSet : TypeAlias = Dict[VideoFormat, str]
+EncoderSet = TypedDict('EncoderSet',
+{
+	'audio' : List[AudioEncoder],
+	'image' : List[ImageEncoder],
+	'video' : List[VideoEncoder]
+})
+VideoPreset = Literal['ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow']
+
+AssetId : TypeAlias = str
+AssetType = Literal['source', 'target', 'output']
+MediaType = Literal['audio', 'image', 'video']
 AudioMetadata = TypedDict('AudioMetadata',
 {
 	'duration' : Duration,
@@ -113,6 +325,10 @@ AudioMetadata = TypedDict('AudioMetadata',
 	'channel_total' : int,
 	'sample_rate' : SampleRate,
 	'bit_rate' : BitRate
+})
+ImageMetadata = TypedDict('ImageMetadata',
+{
+	'resolution' : Resolution
 })
 VideoMetadata = TypedDict('VideoMetadata',
 {
@@ -133,16 +349,16 @@ VideoReader = TypedDict('VideoReader',
 {
 	'id' : str,
 	'file_path' : str,
-	'process' : subprocess.Popen[bytes],
+	'process' : subprocess.Popen[Buffer],
 	'metadata' : VideoReaderMetadata,
-	'frame_number' : int
+	'frame_index' : int
 })
 VideoReaderSet : TypeAlias = Dict[str, VideoReader]
 VideoWriter = TypedDict('VideoWriter',
 {
 	'id' : str,
 	'file_path' : str,
-	'process' : subprocess.Popen[bytes],
+	'process' : subprocess.Popen[Buffer],
 	'metadata' : VideoWriterMetadata
 })
 VideoWriterSet : TypeAlias = Dict[str, VideoWriter]
@@ -152,62 +368,51 @@ VideoPoolSet = TypedDict('VideoPoolSet',
 	'writer' : VideoWriterSet
 })
 FrameStoreSet : TypeAlias = Dict[str, VisionFrameSet]
-
-ProcessState = Literal['checking', 'processing', 'stopping', 'pending']
-Args : TypeAlias = Dict[str, Any]
-UpdateProgress : TypeAlias = Callable[[int], None]
-ProcessStep : TypeAlias = Callable[[str, int, Args], bool]
-
-Content : TypeAlias = Dict[str, Any]
-
-Command : TypeAlias = str
-CommandSet : TypeAlias = Dict[str, List[Command]]
-
-WarpTemplate = Literal['arcface_112_v1', 'arcface_112_v2', 'arcface_128', 'dfl_whole_face', 'ffhq_512', 'mtcnn_512', 'styleganex_384']
-WarpTemplateSet : TypeAlias = Dict[WarpTemplate, NDArray[Any]]
-ProcessMode = Literal['output', 'preview', 'stream']
-
-ErrorCode = Literal[0, 1, 2, 3, 4]
-LogLevel = Literal['error', 'warn', 'info', 'debug']
-LogLevelSet : TypeAlias = Dict[LogLevel, int]
-
-TableHeader : TypeAlias = str
-TableContent : TypeAlias = Any
-
-FaceDetectorModel = Literal['many', 'retinaface', 'scrfd', 'yolo_face', 'yunet']
-FaceLandmarkerModel = Literal['many', '2dfan4', 'hrffa', 'peppa_wutz']
-FaceDetectorSet : TypeAlias = Dict[FaceDetectorModel, List[str]]
-FaceSelectorMode = Literal['many', 'one', 'reference']
-FaceSelectorOrder = Literal['left-right', 'right-left', 'top-bottom', 'bottom-top', 'small-large', 'large-small', 'best-worst', 'worst-best']
-FaceOccluderModel = Literal['many', 'xseg_1', 'xseg_2', 'xseg_3']
-FaceParserModel = Literal['bisenet_resnet_18', 'bisenet_resnet_34']
-FaceMaskType = Literal['box', 'occlusion', 'area', 'region']
-FaceMaskArea = Literal['upper-face', 'lower-face', 'mouth']
-FaceMaskRegion = Literal['skin', 'left-eyebrow', 'right-eyebrow', 'left-eye', 'right-eye', 'glasses', 'nose', 'mouth', 'upper-lip', 'lower-lip']
-FaceMaskRegionSet : TypeAlias = Dict[FaceMaskRegion, int]
-FaceMaskAreaSet : TypeAlias = Dict[FaceMaskArea, List[int]]
-
-VoiceExtractorModel = Literal['kim_vocal_1', 'kim_vocal_2', 'uvr_mdxnet']
-
-AudioFormat = Literal['flac', 'm4a', 'mp3', 'ogg', 'opus', 'wav']
-ImageFormat = Literal['bmp', 'jpeg', 'png', 'tiff', 'webp']
-VideoFormat = Literal['avi', 'm4v', 'mkv', 'mov', 'mp4', 'mpeg', 'mxf', 'webm', 'wmv']
-TempFrameFormat = Literal['bmp', 'jpeg', 'png', 'tiff']
-TempPixelFormat = Literal['bgr24', 'bgra']
-AudioTypeSet : TypeAlias = Dict[AudioFormat, str]
-ImageTypeSet : TypeAlias = Dict[ImageFormat, str]
-VideoTypeSet : TypeAlias = Dict[VideoFormat, str]
-
-FrameSet : TypeAlias = Dict[int, str]
-
-AudioEncoder = Literal['flac', 'aac', 'libmp3lame', 'libopus', 'libvorbis', 'pcm_s16le', 'pcm_s32le']
-VideoEncoder = Literal['libx264', 'libx264rgb', 'libx265', 'libvpx-vp9', 'h264_nvenc', 'hevc_nvenc', 'h264_amf', 'hevc_amf', 'h264_qsv', 'hevc_qsv', 'h264_videotoolbox', 'hevc_videotoolbox', 'rawvideo']
-EncoderSet = TypedDict('EncoderSet',
+AudioAsset = TypedDict('AudioAsset',
 {
-	'audio' : List[AudioEncoder],
-	'video' : List[VideoEncoder]
+	'id' : AssetId,
+	'created_at' : datetime,
+	'expires_at' : datetime,
+	'type' : AssetType,
+	'media' : Literal['audio'],
+	'name' : str,
+	'format' : AudioFormat,
+	'size' : int,
+	'path' : str,
+	'metadata' : AudioMetadata
 })
-VideoPreset = Literal['ultrafast', 'superfast', 'veryfast', 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow']
+ImageAsset = TypedDict('ImageAsset',
+{
+	'id' : AssetId,
+	'created_at' : datetime,
+	'expires_at' : datetime,
+	'type' : AssetType,
+	'media' : Literal['image'],
+	'name' : str,
+	'format' : ImageFormat,
+	'size' : int,
+	'path' : str,
+	'metadata' : ImageMetadata
+})
+VideoAsset = TypedDict('VideoAsset',
+{
+	'id' : AssetId,
+	'created_at' : datetime,
+	'expires_at' : datetime,
+	'type' : AssetType,
+	'media' : Literal['video'],
+	'name' : str,
+	'format' : VideoFormat,
+	'size' : int,
+	'path' : str,
+	'metadata' : VideoMetadata
+})
+
+AssetMetadata : TypeAlias = AudioMetadata | ImageMetadata | VideoMetadata
+AssetSet : TypeAlias = Dict[AssetId, AudioAsset | ImageAsset | VideoAsset]
+
+AssetAction = Literal['capture', 'group']
+AssetSubject = Literal['frame', 'face']
 
 BenchmarkMode = Literal['warm', 'cold']
 BenchmarkResolution = Literal['240p', '360p', '540p', '720p', '1080p', '1440p', '2160p']
@@ -225,12 +430,72 @@ BenchmarkCycleSet = TypedDict('BenchmarkCycleSet',
 WebcamMode = Literal['inline', 'udp', 'v4l2']
 StreamMode = Literal['udp', 'v4l2']
 
+PeerConnection : TypeAlias = int
+SdpOffer : TypeAlias = str
+SdpAnswer : TypeAlias = str
+MediaDirection : TypeAlias = Literal['sendonly', 'recvonly', 'sendrecv']
+
+RtcTrackInit : TypeAlias = Any
+
+RtcVideoTrack : TypeAlias = int
+RtcAudioTrack : TypeAlias = int
+
+RtcPeerAudio = TypedDict('RtcPeerAudio',
+{
+	'sender_track': RtcAudioTrack,
+	'receiver_track': RtcAudioTrack,
+	'codec': AudioCodec
+})
+
+RtcPeerVideo = TypedDict('RtcPeerVideo',
+{
+	'sender_track': RtcVideoTrack,
+	'receiver_track': RtcVideoTrack,
+	'codec': VideoCodec
+})
+
+RtcPeer = TypedDict('RtcPeer',
+{
+	'peer_connection': PeerConnection,
+	'audio': NotRequired[RtcPeerAudio],
+	'video': RtcPeerVideo,
+	'sender_bitrate': ctypes.c_uint,
+	'receiver_bitrate': ctypes.c_uint
+})
+
+ContentSet = TypedDict('ContentSet',
+{
+	'hit' : int,
+	'total' : int
+})
+
+SdpAudioMedia = TypedDict('SdpAudioMedia',
+{
+	'codec': AudioCodec,
+	'payload_type': int
+})
+
+SdpVideoMedia = TypedDict('SdpVideoMedia',
+{
+	'codec': VideoCodec,
+	'payload_type': int
+})
+
+SdpMedia = TypedDict('SdpMedia',
+{
+	'video': NotRequired[SdpVideoMedia],
+	'audio': NotRequired[SdpAudioMedia]
+})
+
 ModelOptions : TypeAlias = Dict[str, Any]
 ModelSet : TypeAlias = Dict[str, ModelOptions]
 ModelInitializer : TypeAlias = NDArray[Any]
 
-ExecutionProvider = Literal['cuda', 'tensorrt', 'rocm', 'migraphx', 'coreml', 'openvino', 'qnn', 'directml', 'cpu']
-ExecutionProviderValue = Literal['CPUExecutionProvider', 'CoreMLExecutionProvider', 'CUDAExecutionProvider', 'DmlExecutionProvider', 'OpenVINOExecutionProvider', 'MIGraphXExecutionProvider', 'QNNExecutionProvider', 'ROCMExecutionProvider', 'TensorrtExecutionProvider']
+LibraryOptions : TypeAlias = Dict[str, Any]
+LibrarySet : TypeAlias = Dict[str, LibraryOptions]
+
+ExecutionProvider = Literal['cuda', 'tensorrt', 'migraphx', 'coreml', 'openvino', 'qnn', 'directml', 'cpu']
+ExecutionProviderValue = Literal['CPUExecutionProvider', 'CoreMLExecutionProvider', 'CUDAExecutionProvider', 'DmlExecutionProvider', 'OpenVINOExecutionProvider', 'MIGraphXExecutionProvider', 'QNNExecutionProvider', 'TensorrtExecutionProvider']
 ExecutionProviderSet : TypeAlias = Dict[ExecutionProvider, ExecutionProviderValue]
 InferenceProvider : TypeAlias = Any
 InferenceOptionSet : TypeAlias = Dict[str, Any]
@@ -249,10 +514,10 @@ ExecutionDeviceProduct = TypedDict('ExecutionDeviceProduct',
 	'vendor' : str,
 	'name' : str
 })
-ExecutionDeviceVideoMemory = TypedDict('ExecutionDeviceVideoMemory',
+ExecutionDeviceMemory = TypedDict('ExecutionDeviceMemory',
 {
 	'total' : Optional[ValueAndUnit],
-	'free' : Optional[ValueAndUnit]
+	'used' : Optional[ValueAndUnit]
 })
 ExecutionDeviceTemperature = TypedDict('ExecutionDeviceTemperature',
 {
@@ -264,14 +529,45 @@ ExecutionDeviceUtilization = TypedDict('ExecutionDeviceUtilization',
 	'gpu' : Optional[ValueAndUnit],
 	'memory' : Optional[ValueAndUnit]
 })
-ExecutionDevice = TypedDict('ExecutionDevice',
+GraphicDevice = TypedDict('GraphicDevice',
 {
 	'driver_version' : str,
 	'framework' : ExecutionDeviceFramework,
 	'product' : ExecutionDeviceProduct,
-	'video_memory' : ExecutionDeviceVideoMemory,
+	'memory' : ExecutionDeviceMemory,
 	'temperature' : ExecutionDeviceTemperature,
 	'utilization' : ExecutionDeviceUtilization
+})
+DiskMetrics = TypedDict('DiskMetrics',
+{
+	'total' : ValueAndUnit,
+	'free' : ValueAndUnit,
+	'utilization' : ValueAndUnit
+})
+MemoryMetrics = TypedDict('MemoryMetrics',
+{
+	'total' : ValueAndUnit,
+	'free' : ValueAndUnit,
+	'utilization' : ValueAndUnit
+})
+NetworkMetrics = TypedDict('NetworkMetrics',
+{
+	'up' : ValueAndUnit,
+	'down' : ValueAndUnit
+})
+ProcessorMetrics = TypedDict('ProcessorMetrics',
+{
+	'cores' : ValueAndUnit,
+	'frequency' : ValueAndUnit,
+	'utilization' : ValueAndUnit
+})
+Metrics = TypedDict('Metrics',
+{
+	'graphic_devices' : List[GraphicDevice],
+	'disks' : List[DiskMetrics],
+	'memory' : MemoryMetrics,
+	'network' : NetworkMetrics,
+	'processor' : ProcessorMetrics
 })
 
 DownloadProvider = Literal['github', 'huggingface']
@@ -290,35 +586,36 @@ Download = TypedDict('Download',
 DownloadSet : TypeAlias = Dict[str, Download]
 
 VideoMemoryStrategy = Literal['strict', 'moderate', 'tolerant']
-AppContext = Literal['cli', 'ui']
+ApiSecurityStrategy = Literal['strict', 'moderate']
+
+CorsOrigin : TypeAlias = str
 
 InferencePool : TypeAlias = Dict[str, InferenceSession]
-InferencePoolSet : TypeAlias = Dict[AppContext, Dict[str, InferencePool]]
 
-UiWorkflow = Literal['instant_runner', 'job_runner', 'job_manager']
-
-JobStore = TypedDict('JobStore',
-{
-	'job_keys' : List[str],
-	'step_keys' : List[str]
-})
-JobOutputSet : TypeAlias = Dict[str, List[str]]
-JobStatus = Literal['drafted', 'queued', 'completed', 'failed']
-JobStepStatus = Literal['drafted', 'queued', 'started', 'completed', 'failed']
-JobStep = TypedDict('JobStep',
+StepIndex : TypeAlias = int
+StepStatus = Literal['drafted', 'queued', 'started', 'completed', 'failed']
+Step = TypedDict('Step',
 {
 	'args' : Args,
-	'status' : JobStepStatus
+	'status' : StepStatus
 })
+
+JobId : TypeAlias = str
+JobStatus = Literal['drafted', 'queued', 'completed', 'failed']
 Job = TypedDict('Job',
 {
 	'version' : str,
 	'date_created' : str,
 	'date_updated' : Optional[str],
-	'steps' : List[JobStep]
+	'steps' : List[Step]
 })
-JobSet : TypeAlias = Dict[str, Job]
+JobSet : TypeAlias = Dict[JobId, Job]
 
+JobOutputSet : TypeAlias = Dict[str, List[str]]
+ProcessStep : TypeAlias = Callable[[JobId, StepIndex, Args], ErrorCode]
+
+StateValue : TypeAlias = Any
+StateType : TypeAlias = Any
 StateKey = Literal\
 [
 	'command',
@@ -341,17 +638,17 @@ StateKey = Literal\
 	'face_detector_margin',
 	'face_detector_angles',
 	'face_detector_score',
-	'face_landmarker_model',
-	'face_landmarker_score',
+	'face_aligner_model',
+	'face_aligner_score',
 	'face_selector_mode',
 	'face_selector_order',
 	'face_selector_gender',
 	'face_selector_race',
 	'face_selector_age_start',
 	'face_selector_age_end',
-	'reference_face_position',
-	'reference_face_distance',
-	'reference_frame_number',
+	'face_selector_maps',
+	'reference_match_distance',
+	'reference_group_distance',
 	'face_tracker_score',
 	'face_occluder_model',
 	'face_parser_model',
@@ -371,6 +668,7 @@ StateKey = Literal\
 	'output_audio_encoder',
 	'output_audio_quality',
 	'output_audio_volume',
+	'output_audio_fps',
 	'output_video_encoder',
 	'output_video_preset',
 	'output_video_quality',
@@ -379,15 +677,19 @@ StateKey = Literal\
 	'workflow_mode',
 	'workflow_strategy',
 	'processors',
-	'open_browser',
-	'ui_layouts',
-	'ui_workflow',
 	'execution_device_ids',
 	'execution_providers',
 	'execution_thread_count',
 	'video_memory_strategy',
 	'log_level',
 	'halt_on_error',
+	'api_host',
+	'api_port',
+	'api_key',
+	'api_security_strategy',
+	'api_session_limit',
+	'api_upload_limit',
+	'cors_origins',
 	'job_id',
 	'job_status',
 	'step_index'
@@ -411,20 +713,20 @@ State = TypedDict('State',
 	'benchmark_cycle_count' : int,
 	'face_detector_model' : FaceDetectorModel,
 	'face_detector_size' : str,
-	'face_detector_margin' : Margin,
+	'face_detector_margin' : Space,
 	'face_detector_angles' : List[Angle],
 	'face_detector_score' : Score,
-	'face_landmarker_model' : FaceLandmarkerModel,
-	'face_landmarker_score' : Score,
+	'face_aligner_model' : FaceAlignerModel,
+	'face_aligner_score' : Score,
 	'face_selector_mode' : FaceSelectorMode,
 	'face_selector_order' : FaceSelectorOrder,
 	'face_selector_race' : FaceSelectorRace,
 	'face_selector_gender' : FaceSelectorGender,
 	'face_selector_age_start' : int,
 	'face_selector_age_end' : int,
-	'reference_face_position' : int,
-	'reference_face_distance' : float,
-	'reference_frame_number' : int,
+	'face_selector_maps' : List[Map],
+	'reference_match_distance' : Distance,
+	'reference_group_distance' : Distance,
 	'face_tracker_score' : Score,
 	'face_occluder_model' : FaceOccluderModel,
 	'face_parser_model' : FaceParserModel,
@@ -432,7 +734,7 @@ State = TypedDict('State',
 	'face_mask_areas' : List[FaceMaskArea],
 	'face_mask_regions' : List[FaceMaskRegion],
 	'face_mask_blur' : float,
-	'face_mask_padding' : Padding,
+	'face_mask_padding' : Space,
 	'voice_extractor_model' : VoiceExtractorModel,
 	'trim_frame_start' : int,
 	'trim_frame_end' : int,
@@ -449,22 +751,26 @@ State = TypedDict('State',
 	'output_video_quality' : int,
 	'output_video_scale' : Scale,
 	'output_video_fps' : float,
+	'output_audio_fps' : float,
 	'workflow_mode' : WorkflowMode,
 	'workflow_strategy' : WorkflowStrategy,
 	'processors' : List[str],
-	'open_browser' : bool,
-	'ui_layouts' : List[str],
-	'ui_workflow' : UiWorkflow,
 	'execution_device_ids' : List[int],
 	'execution_providers' : List[ExecutionProvider],
 	'execution_thread_count' : int,
 	'video_memory_strategy' : VideoMemoryStrategy,
 	'log_level' : LogLevel,
 	'halt_on_error' : bool,
-	'job_id' : str,
+	'api_host' : str,
+	'api_port' : int,
+	'api_key' : str,
+	'api_security_strategy' : ApiSecurityStrategy,
+	'api_session_limit' : int,
+	'api_upload_limit' : int,
+	'cors_origins' : List[CorsOrigin],
+	'job_id' : JobId,
 	'job_status' : JobStatus,
-	'step_index' : int
+	'step_index' : StepIndex
 })
-ApplyStateItem : TypeAlias = Callable[[Any, Any], None]
-StateSet : TypeAlias = Dict[AppContext, State]
 
+ApplyStateItem : TypeAlias = Callable[[StateKey, StateValue], None]

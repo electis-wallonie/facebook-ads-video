@@ -6,6 +6,7 @@ import sys
 from argparse import ArgumentParser, HelpFormatter
 from functools import partial
 from types import FrameType
+from typing import NoReturn
 
 from facefusion import metadata
 from facefusion.common_helper import is_linux, is_windows
@@ -19,18 +20,16 @@ LOCALES =\
 }
 ONNXRUNTIME_SET =\
 {
-	'default': ('onnxruntime', '1.31.0')
+	'default': ('onnxruntime', '1.32.0')
 }
 if is_windows() or is_linux():
 	ONNXRUNTIME_SET['cuda@12'] = ('onnxruntime-gpu', '1.24.4')
-	ONNXRUNTIME_SET['cuda@13'] = ('onnxruntime-gpu', '1.31.0')
+	ONNXRUNTIME_SET['cuda@13'] = ('onnxruntime-gpu', '1.32.0')
 	ONNXRUNTIME_SET['openvino'] = ('onnxruntime-openvino', '1.24.1')
 if is_windows():
 	ONNXRUNTIME_SET['directml'] = ('onnxruntime-directml', '1.24.4')
-	ONNXRUNTIME_SET['qnn'] = ('onnxruntime-qnn', '2.7.0')
 if is_linux():
 	ONNXRUNTIME_SET['migraphx'] = ('onnxruntime-migraphx', '1.27.1')
-	ONNXRUNTIME_SET['rocm'] = ('onnxruntime-rocm', '1.22.2.post3')
 
 
 def cli() -> None:
@@ -43,7 +42,7 @@ def cli() -> None:
 	run(program)
 
 
-def signal_exit(signum : int, frame : FrameType) -> None:
+def signal_exit(signum : int, frame : FrameType) -> NoReturn:
 	sys.exit(0)
 
 

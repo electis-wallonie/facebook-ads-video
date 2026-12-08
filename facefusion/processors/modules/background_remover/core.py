@@ -6,22 +6,22 @@ from typing import List, Tuple
 import cv2
 import numpy
 
+import facefusion.capability_store
 import facefusion.choices
 import facefusion.jobs.job_manager
-import facefusion.jobs.job_store
 from facefusion import config, content_analyser, inference_manager, logger, state_manager, translator, video_manager, voice_extractor
 from facefusion.common_helper import is_macos, is_windows
-from facefusion.download import conditional_download_hashes, conditional_download_sources, resolve_download_url
+from facefusion.download import conditional_download_files, resolve_download_url
 from facefusion.execution import has_execution_provider
-from facefusion.filesystem import in_directory, is_image, is_video, resolve_relative_path, same_file_extension
+from facefusion.filesystem import in_directory, is_image, is_video, resolve_relative_path
 from facefusion.normalizer import normalize_color
 from facefusion.processors.modules.background_remover import choices as background_remover_choices
 from facefusion.processors.modules.background_remover.types import BackgroundRemoverInputs
-from facefusion.processors.types import ProcessorOutputs
+from facefusion.processors.types import ApplyStateItem, ProcessorOutputs
 from facefusion.program_helper import find_argument_group
 from facefusion.sanitizer import sanitize_int_range
 from facefusion.thread_helper import thread_semaphore
-from facefusion.types import ApplyStateItem, Args, DownloadScope, InferencePool, InferenceProvider, Mask, ModelOptions, ModelSet, ProcessMode, VisionFrame
+from facefusion.types import Args, DownloadScope, InferencePool, InferenceProvider, Mask, ModelOptions, ModelSet, ProcessMode, VisionFrame
 from facefusion.vision import read_static_image, read_static_video_frame
 
 
@@ -122,7 +122,7 @@ def create_static_model_set(download_scope : DownloadScope) -> ModelSet:
 			{
 				'vendor': 'nikopueringer',
 				'license': 'Non-Commercial',
-				'year': 2026
+				'year': 2025
 			},
 			'hashes':
 			{
@@ -151,7 +151,7 @@ def create_static_model_set(download_scope : DownloadScope) -> ModelSet:
 			{
 				'vendor': 'nikopueringer',
 				'license': 'Non-Commercial',
-				'year': 2026
+				'year': 2025
 			},
 			'hashes':
 			{
@@ -496,10 +496,32 @@ def get_model_options() -> ModelOptions:
 def register_args(program : ArgumentParser) -> None:
 	group_processors = find_argument_group(program, 'processors')
 	if group_processors:
-		group_processors.add_argument('--background-remover-model', help = translator.get('help.model', __package__), default = config.get_str_value('processors', 'background_remover_model', 'modnet'), choices = background_remover_choices.background_remover_models)
-		group_processors.add_argument('--background-remover-fill-color', help = translator.get('help.fill_color', __package__), type = partial(sanitize_int_range, int_range = background_remover_choices.background_remover_color_range), default = config.get_int_list('processors', 'background_remover_fill_color', '0 0 0 0'), nargs = '+')
-		group_processors.add_argument('--background-remover-despill-color', help = translator.get('help.despill_color', __package__), type = partial(sanitize_int_range, int_range = background_remover_choices.background_remover_color_range), default = config.get_int_list('processors', 'background_remover_despill_color', '0 0 0 0'), nargs = '+')
-		facefusion.jobs.job_store.register_step_keys([ 'background_remover_model', 'background_remover_fill_color', 'background_remover_despill_color' ])
+		facefusion.capability_store.register_capability_set(
+			[
+				group_processors.add_argument(
+					'--background-remover-model',
+					help = translator.get('help.model', __package__),
+					default = config.get_str_value('processors.background_remover', 'background_remover_model', 'modnet'),
+					choices = background_remover_choices.background_remover_models
+				),
+				group_processors.add_argument(
+					'--background-remover-fill-color',
+					help = translator.get('help.fill_color', __package__),
+					type = partial(sanitize_int_range, int_range = background_remover_choices.background_remover_color_range),
+					default = config.get_int_list('processors.background_remover', 'background_remover_fill_color', '0 0 0 0'),
+					nargs = '+'
+				),
+				group_processors.add_argument(
+					'--background-remover-despill-color',
+					help = translator.get('help.despill_color', __package__),
+					type = partial(sanitize_int_range, int_range = background_remover_choices.background_remover_color_range),
+					default = config.get_int_list('processors.background_remover', 'background_remover_despill_color', '0 0 0 0'),
+					nargs = '+'
+				)
+			],
+			scopes = [ 'api', 'cli' ],
+			groups = [ 'background_remover' ]
+		)
 
 
 def apply_args(args : Args, apply_state_item : ApplyStateItem) -> None:
@@ -520,26 +542,24 @@ def pre_check() -> bool:
 		if not common_module.pre_check():
 			return False
 
-	return conditional_download_hashes(model_hash_set) and conditional_download_sources(model_source_set)
+	return conditional_download_files(model_hash_set) and conditional_download_files(model_source_set)
 
 
 def pre_process(mode : ProcessMode) -> bool:
-	if mode in [ 'output', 'preview' ] and not is_image(state_manager.get_item('target_path')) and not is_video(state_manager.get_item('target_path')):
+	if mode == 'output' and not is_image(state_manager.get_item('target_path')) and not is_video(state_manager.get_item('target_path')):
 		logger.error(translator.get('choose_image_or_video_target') + translator.get('exclamation_mark'), __name__)
 		return False
-	if mode == 'output' and not in_directory(state_manager.get_item('output_path')):
-		logger.error(translator.get('specify_image_or_video_output') + translator.get('exclamation_mark'), __name__)
-		return False
-	if mode == 'output' and not same_file_extension(state_manager.get_item('target_path'), state_manager.get_item('output_path')):
-		logger.error(translator.get('match_target_and_output_extension') + translator.get('exclamation_mark'), __name__)
-		return False
+	if state_manager.get_item('workflow_mode') in [ 'audio-to-image:video', 'image-to-image', 'image-to-video' ]:
+		if mode == 'output' and not in_directory(state_manager.get_item('output_path')):
+			logger.error(translator.get('specify_image_or_video_output') + translator.get('exclamation_mark'), __name__)
+			return False
 	return True
 
 
 def post_process() -> None:
 	read_static_image.cache_clear()
 	read_static_video_frame.cache_clear()
-	video_manager.clear_video_pool()
+	video_manager.clear()
 
 	if state_manager.get_item('video_memory_strategy') in [ 'strict', 'moderate' ]:
 		clear_inference_pool()

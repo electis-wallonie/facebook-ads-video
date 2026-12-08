@@ -5,7 +5,7 @@ from typing import List, Optional
 import numpy
 
 from facefusion.filesystem import get_file_format
-from facefusion.types import AudioEncoder, ColorSpace, ColorTransfer, Command, CommandSet, Duration, Fps, StreamMode, VideoEncoder, VideoFormat, VideoPreset
+from facefusion.types import AudioEncoder, ColorSpace, ColorTransfer, Command, CommandSet, Duration, Fps, SampleRate, StreamMode, VideoEncoder, VideoFormat, VideoPreset
 
 
 def run(commands : List[Command]) -> List[Command]:
@@ -47,12 +47,16 @@ def set_input(input_path : str) -> List[Command]:
 	return [ '-i', input_path ]
 
 
+def seek_to(time : float) -> List[Command]:
+	return [ '-ss', str(time) ]
+
+
 def set_input_fps(input_fps : Fps) -> List[Command]:
 	return [ '-r', str(input_fps) ]
 
 
-def set_start_number(frame_number : int) -> List[Command]:
-	return [ '-start_number', str(frame_number) ]
+def set_start_number(frame_index : int) -> List[Command]:
+	return [ '-start_number', str(frame_index) ]
 
 
 def set_output(output_path : str) -> List[Command]:
@@ -61,6 +65,18 @@ def set_output(output_path : str) -> List[Command]:
 
 def force_output(output_path : str) -> List[Command]:
 	return [ '-y', output_path ]
+
+
+def set_output_format(output_format : str) -> List[Command]:
+	return [ '-f', output_format ]
+
+
+def set_thread_count(thread_count : int) -> List[Command]:
+	return [ '-threads', str(thread_count) ]
+
+
+def set_loop() -> List[Command]:
+	return [ '-loop', '1' ]
 
 
 def cast_stream() -> List[Command]:
@@ -79,20 +95,20 @@ def set_stream_quality(stream_quality : int) -> List[Command]:
 	return [ '-b:v', str(stream_quality) + 'k' ]
 
 
+def abort_empty_stream() -> List[Command]:
+	return [ '-abort_on', 'empty_output_stream' ]
+
+
 def unsafe_concat() -> List[Command]:
 	return [ '-f', 'concat', '-safe', '0' ]
 
 
-def seek_to(time : float) -> List[Command]:
-	return [ '-ss', str(time)]
-
-
-def set_output_format(output_format : str) -> List[Command]:
-	return [ '-f', output_format ]
-
-
 def enforce_pixel_format(pixel_format : str) -> List[Command]:
 	return [ '-pix_fmt', pixel_format ]
+
+
+def strip_metadata() -> List[Command]:
+	return [ '-map_metadata', '-1' ]
 
 
 def set_pixel_format(video_encoder : VideoEncoder) -> List[Command]:
@@ -101,6 +117,16 @@ def set_pixel_format(video_encoder : VideoEncoder) -> List[Command]:
 	if video_encoder == 'libvpx-vp9':
 		return [ '-pix_fmt', 'yuva420p' ]
 	return [ '-pix_fmt', 'yuv420p' ]
+
+
+def restrict_color_transfer(color_transfer : ColorTransfer) -> List[Command]:
+	if color_transfer in [ 'smpte2084', 'arib-std-b67' ]:
+		return [ '-vf', 'scale=out_primaries=bt709:out_transfer=bt709:intent=perceptual' ]
+	return []
+
+
+def convert_color_space(color_space : ColorSpace) -> List[Command]:
+	return [ '-vf', 'scale=out_color_matrix=' + color_space + ':out_range=tv,setparams=colorspace=' + color_space + ':color_primaries=' + color_space + ':color_trc=' + color_space ]
 
 
 def set_frame_quality(frame_quality : int) -> List[Command]:
@@ -121,16 +147,6 @@ def prevent_frame_drop() -> List[Command]:
 	return [ '-fps_mode', 'passthrough' ]
 
 
-def restrict_color_transfer(color_transfer : ColorTransfer) -> List[Command]:
-	if color_transfer in [ 'smpte2084', 'arib-std-b67' ]:
-		return [ '-vf', 'scale=out_primaries=bt709:out_transfer=bt709:intent=perceptual' ]
-	return []
-
-
-def convert_color_space(color_space : ColorSpace) -> List[Command]:
-	return [ '-vf', 'scale=out_color_matrix=' + color_space + ':out_range=tv,setparams=colorspace=' + color_space + ':color_primaries=' + color_space + ':color_trc=' + color_space ]
-
-
 def select_media_range(frame_start : int, frame_end : int, media_fps : Fps) -> List[Command]:
 	commands = []
 
@@ -149,12 +165,8 @@ def set_media_resolution(video_resolution : str) -> List[Command]:
 	return [ '-s', video_resolution ]
 
 
-def set_image_quality(image_path : str, image_quality : int) -> List[Command]:
-	if get_file_format(image_path) == 'webp':
-		return [ '-q:v', str(image_quality) ]
-
-	image_compression = round(31 - (image_quality * 0.31))
-	return [ '-q:v', str(image_compression) ]
+def deep_copy_audio() -> List[Command]:
+	return [ '-q:a', '0' ]
 
 
 def set_audio_encoder(audio_codec : str) -> List[Command]:
@@ -165,7 +177,7 @@ def copy_audio_encoder() -> List[Command]:
 	return set_audio_encoder('copy')
 
 
-def set_audio_sample_rate(audio_sample_rate : int) -> List[Command]:
+def set_audio_sample_rate(audio_sample_rate : SampleRate) -> List[Command]:
 	return [ '-ar', str(audio_sample_rate) ]
 
 
@@ -201,8 +213,27 @@ def set_audio_volume(audio_volume : int) -> List[Command]:
 	return [ '-filter:a', 'volume=' + str(audio_volume / 100) ]
 
 
-def set_thread_count(thread_count : int) -> List[Command]:
-	return [ '-threads', str(thread_count) ]
+def sync_audio_timestamp() -> List[Command]:
+	return [ '-filter:a', 'aresample=async=1:min_hard_comp=0' ]
+
+
+def deep_copy_image(image_path : str) -> List[Command]:
+	if get_file_format(image_path) == 'webp':
+		return [ '-q:v', '100' ]
+
+	return [ '-q:v', '0' ]
+
+
+def set_image_quality(image_path : str, image_quality : int) -> List[Command]:
+	if get_file_format(image_path) == 'webp':
+		return [ '-q:v', str(image_quality) ]
+
+	image_compression = round(31 - (image_quality * 0.31))
+	return [ '-q:v', str(image_compression) ]
+
+
+def deep_copy_video() -> List[Command]:
+	return [ '-q:v', '0' ]
 
 
 def set_video_encoder(video_encoder : str) -> List[Command]:
@@ -307,3 +338,5 @@ def map_qsv_preset(video_preset : VideoPreset) -> Optional[str]:
 	if video_preset in [ 'faster', 'fast', 'medium', 'slow', 'slower', 'veryslow' ]:
 		return video_preset
 	return None
+
+

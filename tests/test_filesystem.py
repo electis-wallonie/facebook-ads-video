@@ -3,8 +3,8 @@ import os.path
 import pytest
 
 from facefusion.download import conditional_download
-from facefusion.filesystem import create_directory, filter_audio_paths, filter_image_paths, get_file_extension, get_file_format, get_file_size, has_audio, has_image, has_video, in_directory, is_audio, is_directory, is_file, is_image, is_video, remove_directory, resolve_file_paths, same_file_extension
-from .helper import get_test_example_file, get_test_examples_directory, get_test_outputs_directory
+from facefusion.filesystem import create_directory, filter_audio_paths, filter_image_paths, get_file_extension, get_file_format, get_file_size, has_audio, has_image, has_video, in_directory, is_audio, is_directory, is_file, is_image, is_video, remove_directory, resolve_file_paths
+from tests.assert_helper import get_test_example_file, get_test_examples_directory, get_test_outputs_directory
 
 
 @pytest.fixture(scope = 'module', autouse = True)
@@ -33,12 +33,6 @@ def test_get_file_format() -> None:
 	assert get_file_format('source.jpeg') == 'jpeg'
 	assert get_file_format('source.mp3') == 'mp3'
 	assert get_file_format('invalid') is None
-
-
-def test_same_file_extension() -> None:
-	assert same_file_extension('source.jpg', 'source.jpg') is True
-	assert same_file_extension('source.jpg', 'source.mp3') is False
-	assert same_file_extension('invalid', 'invalid') is False
 
 
 def test_is_file() -> None:
@@ -107,6 +101,18 @@ def test_resolve_file_paths() -> None:
 	assert resolve_file_paths('invalid') == []
 
 
+def test_is_directory() -> None:
+	assert is_directory(get_test_examples_directory()) is True
+	assert is_directory(get_test_example_file('source.jpg')) is False
+	assert is_directory('invalid') is False
+
+
+def test_in_directory() -> None:
+	assert in_directory(get_test_example_file('source.jpg')) is True
+	assert in_directory('source.jpg') is False
+	assert in_directory('invalid') is False
+
+
 def test_create_directory() -> None:
 	create_directory_path = os.path.join(get_test_outputs_directory(), 'create_directory')
 
@@ -121,15 +127,3 @@ def test_remove_directory() -> None:
 	assert remove_directory(remove_directory_path) is True
 	assert remove_directory(get_test_example_file('source.jpg')) is False
 	assert remove_directory('invalid') is False
-
-
-def test_is_directory() -> None:
-	assert is_directory(get_test_examples_directory()) is True
-	assert is_directory(get_test_example_file('source.jpg')) is False
-	assert is_directory('invalid') is False
-
-
-def test_in_directory() -> None:
-	assert in_directory(get_test_example_file('source.jpg')) is True
-	assert in_directory('source.jpg') is False
-	assert in_directory('invalid') is False

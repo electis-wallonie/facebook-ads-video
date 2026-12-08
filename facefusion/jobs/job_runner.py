@@ -1,18 +1,35 @@
+import os
+
+from facefusion import process_manager, session_manager, state_manager, store_manager
 from facefusion.ffmpeg import concat_video
-from facefusion.filesystem import are_images, are_videos, move_file, remove_file
+from facefusion.filesystem import are_images, are_videos, copy_file, create_directory, is_directory, is_file, move_directory, move_file, remove_directory, remove_file, resolve_file_paths
 from facefusion.jobs import job_helper, job_manager
-from facefusion.types import JobOutputSet, JobStep, ProcessStep
+from facefusion.types import JobId, JobOutputSet, ProcessStep, Step, StepIndex
 
 
-def run_job(job_id : str, process_step : ProcessStep) -> bool:
+def run_job(job_id : JobId, process_step : ProcessStep) -> bool:
 	queued_job_ids = job_manager.find_job_ids('queued')
 
 	if job_id in queued_job_ids:
-		if run_steps(job_id, process_step) and finalize_steps(job_id):
+		fork_id = session_manager.fork_session()
+		session_manager.observe_cli_session(fork_id)
+		store_manager.observe_cli_session(fork_id)
+		state_manager.clone_state()
+
+		process_manager.start()
+
+		if run_steps(job_id, process_step) and job_id in job_manager.find_job_ids('queued') and finalize_steps(job_id):
 			clean_steps(job_id)
+			process_manager.end()
+			session_manager.join_session()
 			return job_manager.move_job_file(job_id, 'completed')
-		clean_steps(job_id)
-		job_manager.move_job_file(job_id, 'failed')
+
+		process_manager.end()
+		session_manager.join_session()
+
+		if job_id in job_manager.find_job_ids('queued'):
+			job_manager.move_job_file(job_id, 'failed')
+
 	return False
 
 
@@ -24,17 +41,21 @@ def run_jobs(process_step : ProcessStep, halt_on_error : bool) -> bool:
 		for job_id in queued_job_ids:
 			if not run_job(job_id, process_step):
 				has_error = True
+
 				if halt_on_error:
 					return False
+
 		return not has_error
+
 	return False
 
 
-def retry_job(job_id : str, process_step : ProcessStep) -> bool:
+def retry_job(job_id : JobId, process_step : ProcessStep) -> bool:
 	failed_job_ids = job_manager.find_job_ids('failed')
 
 	if job_id in failed_job_ids:
 		return job_manager.set_steps_status(job_id, 'queued') and job_manager.move_job_file(job_id, 'queued') and run_job(job_id, process_step)
+
 	return False
 
 
@@ -46,60 +67,94 @@ def retry_jobs(process_step : ProcessStep, halt_on_error : bool) -> bool:
 		for job_id in failed_job_ids:
 			if not retry_job(job_id, process_step):
 				has_error = True
+
 				if halt_on_error:
 					return False
+
 		return not has_error
+
 	return False
 
 
-def run_step(job_id : str, step_index : int, step : JobStep, process_step : ProcessStep) -> bool:
+def run_step(job_id : JobId, step_index : StepIndex, step : Step, process_step : ProcessStep) -> bool:
 	step_args = step.get('args')
+	output_path = step_args.get('output_path')
+	step_output_path = job_helper.get_step_output_path(job_id, step_index, output_path)
 
-	if job_manager.set_step_status(job_id, step_index, 'started') and process_step(job_id, step_index, step_args):
-		output_path = step_args.get('output_path')
-		step_output_path = job_helper.get_step_output_path(job_id, step_index, output_path)
+	if is_file(step_output_path) or is_directory(step_output_path):
+		return job_manager.set_step_status(job_id, step_index, 'completed')
+
+	if job_manager.set_step_status(job_id, step_index, 'started') and process_step(job_id, step_index, step_args) == 0:
+		if is_directory(output_path):
+			return move_directory(output_path, step_output_path) and job_manager.set_step_status(job_id, step_index, 'completed')
 
 		return move_file(output_path, step_output_path) and job_manager.set_step_status(job_id, step_index, 'completed')
+
 	job_manager.set_step_status(job_id, step_index, 'failed')
 	return False
 
 
-def run_steps(job_id : str, process_step : ProcessStep) -> bool:
+def run_steps(job_id : JobId, process_step : ProcessStep) -> bool:
 	steps = job_manager.get_steps(job_id)
 
 	if steps:
 		for index, step in enumerate(steps):
 			if not run_step(job_id, index, step, process_step):
 				return False
+
 		return True
+
 	return False
 
 
-def finalize_steps(job_id : str) -> bool:
+def finalize_steps(job_id : JobId) -> bool:
 	output_set = collect_output_set(job_id)
 
 	for output_path, temp_output_paths in output_set.items():
-		if are_videos(temp_output_paths):
+		has_videos = are_videos(temp_output_paths)
+		has_images = are_images(temp_output_paths)
+
+		if has_videos:
 			if not concat_video(output_path, temp_output_paths):
 				return False
-		if are_images(temp_output_paths):
+
+		if not has_videos and has_images:
 			for temp_output_path in temp_output_paths:
 				if not move_file(temp_output_path, output_path):
 					return False
+
+		if not has_videos and not has_images:
+			if not create_directory(output_path):
+				return False
+
+			for temp_output_path in temp_output_paths:
+				if is_directory(temp_output_path):
+					temp_frame_paths = resolve_file_paths(temp_output_path)
+
+					for temp_frame_path in temp_frame_paths:
+						if not copy_file(temp_frame_path, os.path.join(output_path, os.path.basename(temp_frame_path))):
+							return False
+
 	return True
 
 
-def clean_steps(job_id: str) -> bool:
+def clean_steps(job_id : JobId) -> bool:
 	output_set = collect_output_set(job_id)
 
 	for temp_output_paths in output_set.values():
 		for temp_output_path in temp_output_paths:
-			if not remove_file(temp_output_path):
-				return False
+			if is_file(temp_output_path):
+				if not remove_file(temp_output_path):
+					return False
+
+			if is_directory(temp_output_path):
+				if not remove_directory(temp_output_path):
+					return False
+
 	return True
 
 
-def collect_output_set(job_id : str) -> JobOutputSet:
+def collect_output_set(job_id : JobId) -> JobOutputSet:
 	steps = job_manager.get_steps(job_id)
 	job_output_set : JobOutputSet = {}
 
@@ -107,6 +162,7 @@ def collect_output_set(job_id : str) -> JobOutputSet:
 		output_path = step.get('args').get('output_path')
 
 		if output_path:
-			step_output_path = job_manager.get_step_output_path(job_id, index, output_path)
+			step_output_path = job_helper.get_step_output_path(job_id, index, output_path)
 			job_output_set.setdefault(output_path, []).append(step_output_path)
+
 	return job_output_set

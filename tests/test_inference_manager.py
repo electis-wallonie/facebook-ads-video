@@ -1,20 +1,64 @@
 from types import SimpleNamespace
-from typing import Tuple
+from typing import Iterator, Tuple
 from unittest.mock import Mock, patch
 
 import pytest
 from onnxruntime import InferenceSession
 
-from facefusion import content_analyser, state_manager
+from facefusion import content_analyser, session_context, state_manager, store_creator
 from facefusion.execution import resolve_cache_path
-from facefusion.inference_manager import clear_inference_pool, get_inference_pool, resolve_static_inference_providers
+from facefusion.inference_manager import INFERENCE_POOL_STORE, clear, get_inference_pool, init, resolve_static_inference_providers
 
 
 @pytest.fixture(scope = 'module', autouse = True)
 def before_all() -> None:
+	state_manager.init()
 	state_manager.init_item('execution_device_ids', [ 0 ])
 	state_manager.init_item('execution_providers', [ 'cpu' ])
 	state_manager.init_item('download_providers', [ 'github' ])
+
+
+@pytest.fixture(scope = 'function', autouse = True)
+def before_each() -> Iterator[None]:
+	local_id = session_context.resolve_local_id()
+
+	for session_id in list(INFERENCE_POOL_STORE.get('content_set').keys()):
+		store_creator.delete_content(INFERENCE_POOL_STORE, session_id)
+
+	session_context.set_session_id(local_id)
+	init()
+
+	yield
+
+	session_context.set_session_id(local_id)
+
+
+@pytest.fixture
+def override_module() -> SimpleNamespace:
+	return SimpleNamespace(override_inference_providers = Mock(return_value = [ ('CoreMLExecutionProvider', { 'ModelFormat': 'MLProgram' }) ]))
+
+
+@pytest.fixture
+def adjust_module() -> SimpleNamespace:
+	return SimpleNamespace(adjust_inference_providers = Mock(return_value = [ ('CoreMLExecutionProvider', { 'ModelFormat': 'MLProgram' }) ]))
+
+
+def test_init() -> None:
+	local_id = session_context.resolve_local_id()
+	model_names = [ 'nsfw_1', 'nsfw_2', 'nsfw_3' ]
+	_, model_source_set = content_analyser.collect_model_downloads()
+
+	local_inference_pool = get_inference_pool('facefusion.content_analyser', model_names, model_source_set)
+	session_context.set_session_id('session-a')
+	state_manager.init()
+	init()
+	session_inference_pool = get_inference_pool('facefusion.content_analyser', model_names, model_source_set)
+
+	assert session_inference_pool.get('nsfw_1') is local_inference_pool.get('nsfw_1')
+
+	session_context.set_session_id(local_id)
+
+	assert get_inference_pool('facefusion.content_analyser', model_names, model_source_set) is local_inference_pool
 
 
 @pytest.mark.parametrize('onnxruntime_version, is_shared',
@@ -31,32 +75,35 @@ def test_get_inference_pool(onnxruntime_version : Tuple[int, int, int], is_share
 
 	with patch('facefusion.inference_manager.has_execution_provider', return_value = True):
 		with patch('facefusion.inference_manager.get_onnxruntime_version', return_value = onnxruntime_version):
-			with patch('facefusion.inference_manager.detect_app_context', return_value = 'ui'):
-				clear_inference_pool('facefusion.content_analyser', model_names)
+			session_context.set_session_id('session-a')
+			state_manager.init()
+			init()
+			session_a_inference_pool = get_inference_pool('facefusion.content_analyser', model_names, model_source_set)
 
-			with patch('facefusion.inference_manager.detect_app_context', return_value = 'cli'):
-				clear_inference_pool('facefusion.content_analyser', model_names)
-				cli_inference_pool = get_inference_pool('facefusion.content_analyser', model_names, model_source_set)
+			session_context.set_session_id('session-b')
+			state_manager.init()
+			init()
+			session_b_inference_pool = get_inference_pool('facefusion.content_analyser', model_names, model_source_set)
 
-			with patch('facefusion.inference_manager.detect_app_context', return_value = 'ui'):
-				ui_inference_pool = get_inference_pool('facefusion.content_analyser', model_names, model_source_set)
-
-	assert isinstance(cli_inference_pool.get('nsfw_1'), InferenceSession)
-	assert (cli_inference_pool.get('nsfw_1') is ui_inference_pool.get('nsfw_1')) == is_shared
-
-
-@pytest.fixture
-def override_module() -> SimpleNamespace:
-	return SimpleNamespace(override_inference_providers = Mock(return_value = [ ('CoreMLExecutionProvider', { 'ModelFormat': 'MLProgram' }) ]))
+	assert isinstance(session_a_inference_pool.get('nsfw_1'), InferenceSession)
+	assert (session_a_inference_pool.get('nsfw_1') is session_b_inference_pool.get('nsfw_1')) == is_shared
 
 
-@pytest.fixture
-def adjust_module() -> SimpleNamespace:
-	return SimpleNamespace(adjust_inference_providers = Mock(return_value = [ ('CoreMLExecutionProvider', { 'ModelFormat': 'MLProgram' }) ]))
+def test_clear() -> None:
+	model_names = [ 'nsfw_1', 'nsfw_2', 'nsfw_3' ]
+	_, model_source_set = content_analyser.collect_model_downloads()
+
+	session_context.set_session_id('session-a')
+	state_manager.init()
+	init()
+	get_inference_pool('facefusion.content_analyser', model_names, model_source_set)
+	clear()
+
+	assert store_creator.get_content(INFERENCE_POOL_STORE, 'session-a') == {}
 
 
 def test_resolve_static_inference_providers(override_module : SimpleNamespace, adjust_module : SimpleNamespace) -> None:
-	state_manager.init_item('execution_providers', ['coreml'])
+	state_manager.init_item('execution_providers', [ 'coreml' ])
 	resolve_static_inference_providers.cache_clear()
 
 	with patch('facefusion.inference_manager.importlib', Mock(import_module = Mock(return_value = override_module))):

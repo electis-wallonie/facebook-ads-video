@@ -6,7 +6,7 @@ from facefusion.types import Mask, VisionFrame
 
 AgeModifierInputs = TypedDict('AgeModifierInputs',
 {
-	'reference_vision_frame' : VisionFrame,
+	'reference_vision_frames' : List[VisionFrame],
 	'source_vision_frames' : List[VisionFrame],
 	'target_vision_frames' : List[VisionFrame],
 	'temp_vision_frame' : VisionFrame,
@@ -16,3 +16,9 @@ AgeModifierInputs = TypedDict('AgeModifierInputs',
 AgeModifierModel = Literal['fran', 'styleganex_age']
 
 AgeModifierDirection : TypeAlias = NDArray[Any]
+
+State = TypedDict('State',
+{
+	'age_modifier_model' : AgeModifierModel,
+	'age_modifier_direction' : int
+})

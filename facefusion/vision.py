@@ -9,8 +9,9 @@ from cv2.typing import Size
 from facefusion import ffprobe, video_manager
 from facefusion.common_helper import is_windows
 from facefusion.filesystem import get_file_extension, is_image, is_video
+from facefusion.normalizer import normalize_range
 from facefusion.thread_helper import thread_lock, thread_semaphore
-from facefusion.types import ColorMode, Duration, Fps, Mask, Orientation, Resolution, Scale, VisionFrame
+from facefusion.types import Buffer, ColorMode, Duration, Fps, Mask, Orientation, Resolution, Scale, VisionFrame
 
 
 def read_static_images(image_paths : List[str], color_mode : ColorMode = 'rgb') -> List[VisionFrame]:
@@ -66,41 +67,40 @@ def restrict_image_resolution(image_path : str, resolution : Resolution) -> Reso
 	if is_image(image_path):
 		image_resolution = detect_image_resolution(image_path)
 		if image_resolution < resolution:
-			return image_resolution
+			return normalize_resolution(image_resolution)
 	return resolution
 
 
-@lru_cache(maxsize = 64)
-def read_static_video_frame(video_path : str, frame_number : int = 0) -> Optional[VisionFrame]:
-	return read_video_frame(video_path, frame_number)
+@lru_cache(maxsize = 128)
+def read_static_video_frame(video_path : str, frame_index : int = 0) -> Optional[VisionFrame]:
+	return read_video_frame(video_path, frame_index)
 
 
-def read_video_frame(video_path : str, frame_number : int = 0) -> Optional[VisionFrame]:
+def read_video_frame(video_path : str, frame_index : int = 0) -> Optional[VisionFrame]:
 	if is_video(video_path):
-		video_reader = video_manager.get_reader(video_path, 'read_video_frame')
-
 		with thread_semaphore():
-			video_manager.conditional_seek_video_reader(video_reader, frame_number)
+			video_reader = video_manager.get_reader(video_path, 'read_video_frame')
+			video_manager.conditional_seek_video_reader(video_reader, frame_index)
 			return video_manager.read_video_frame(video_reader)
 
 	return None
 
 
-def select_video_frames(video_path : str, frame_number : int = 0, frame_offset : int = 2) -> List[VisionFrame]:
+def select_video_frames(video_path : str, frame_index : int = 0, frame_offset : int = 2) -> List[VisionFrame]:
 	vision_frames = []
-	frame_start = frame_number - frame_offset
-	frame_end = frame_number + frame_offset
+	frame_start = frame_index - frame_offset
+	frame_end = frame_index + frame_offset
 
 	if is_video(video_path):
 		with thread_lock():
 			video_reader = video_manager.get_reader(video_path, 'select_video_frames')
 			frame_set = video_manager.read_video_frames(video_reader, max(frame_start, 0), frame_end)
 
-			for frame_number in range(frame_start, frame_end + 1):
+			for frame_index in range(frame_start, frame_end + 1):
 				vision_frame = create_empty_vision_frame()
 
-				if frame_number in frame_set:
-					vision_frame = frame_set.get(frame_number)
+				if frame_index in frame_set:
+					vision_frame = frame_set.get(frame_index)
 
 				vision_frames.append(vision_frame)
 
@@ -117,23 +117,23 @@ def count_video_frame_total(video_path : str) -> int:
 def predict_video_frame_total(video_path : str, fps : Fps, trim_frame_start : int, trim_frame_end : int) -> int:
 	if is_video(video_path):
 		video_fps = detect_video_fps(video_path)
-		trim_frame_start, trim_frame_end = restrict_trim_frame(video_path, trim_frame_start, trim_frame_end)
-		extract_frame_start = resolve_extract_frame_number(video_fps, fps, trim_frame_start)
-		extract_frame_end = resolve_extract_frame_number(video_fps, fps, trim_frame_end)
+		trim_frame_start, trim_frame_end = restrict_video_range(video_path, trim_frame_start, trim_frame_end)
+		extract_frame_start = resolve_extract_frame_index(video_fps, fps, trim_frame_start)
+		extract_frame_end = resolve_extract_frame_index(video_fps, fps, trim_frame_end)
 
 		return extract_frame_end - extract_frame_start
 	return 0
 
 
-def resolve_extract_frame_number(video_fps : Fps, fps : Fps, frame_number : int) -> int:
-	return math.floor(frame_number * fps / video_fps + 0.5)
+def resolve_extract_frame_index(video_fps : Fps, fps : Fps, frame_index : int) -> int:
+	return math.floor(frame_index * fps / video_fps + 0.5)
 
 
-def resolve_target_frame_number(video_fps : Fps, fps : Fps, frame_number : int) -> int:
-	return math.ceil((frame_number + 0.5) * video_fps / fps) - 1
+def resolve_target_frame_index(video_fps : Fps, fps : Fps, frame_index : int) -> int:
+	return math.ceil((frame_index + 0.5) * video_fps / fps) - 1
 
 
-def detect_video_fps(video_path : str) -> Optional[float]:
+def detect_video_fps(video_path : str) -> Optional[Fps]:
 	if is_video(video_path):
 		return ffprobe.extract_static_video_metadata(video_path).get('fps')
 
@@ -157,28 +157,9 @@ def detect_video_duration(video_path : str) -> Duration:
 	return 0
 
 
-def count_trim_frame_total(video_path : str, trim_frame_start : Optional[int], trim_frame_end : Optional[int]) -> int:
-	trim_frame_start, trim_frame_end = restrict_trim_frame(video_path, trim_frame_start, trim_frame_end)
-
-	return trim_frame_end - trim_frame_start
-
-
-def restrict_trim_frame(video_path : str, trim_frame_start : Optional[int], trim_frame_end : Optional[int]) -> Tuple[int, int]:
+def restrict_video_range(video_path : str, trim_frame_start : Optional[int], trim_frame_end : Optional[int]) -> Tuple[int, int]:
 	video_frame_total = count_video_frame_total(video_path)
-
-	if isinstance(trim_frame_start, int):
-		trim_frame_start = max(0, min(trim_frame_start, video_frame_total))
-	if isinstance(trim_frame_end, int):
-		trim_frame_end = max(0, min(trim_frame_end, video_frame_total))
-
-	if isinstance(trim_frame_start, int) and isinstance(trim_frame_end, int):
-		return trim_frame_start, trim_frame_end
-	if isinstance(trim_frame_start, int):
-		return trim_frame_start, video_frame_total
-	if isinstance(trim_frame_end, int):
-		return 0, trim_frame_end
-
-	return 0, video_frame_total
+	return normalize_range(video_frame_total, trim_frame_start, trim_frame_end)
 
 
 def detect_video_resolution(video_path : str) -> Optional[Resolution]:
@@ -192,7 +173,7 @@ def restrict_video_resolution(video_path : str, resolution : Resolution) -> Reso
 	if is_video(video_path):
 		video_resolution = detect_video_resolution(video_path)
 		if video_resolution < resolution:
-			return video_resolution
+			return normalize_resolution(video_resolution)
 	return resolution
 
 
@@ -208,18 +189,22 @@ def normalize_resolution(resolution : Tuple[float, float]) -> Resolution:
 	if width > 0 and height > 0:
 		normalize_width = round(width / 2) * 2
 		normalize_height = round(height / 2) * 2
+
 		return normalize_width, normalize_height
 	return 0, 0
 
 
 def pack_resolution(resolution : Resolution) -> str:
-	width, height = normalize_resolution(resolution)
+	width, height = resolution
 	return str(width) + 'x' + str(height)
 
 
 def unpack_resolution(resolution : str) -> Resolution:
-	width, height = map(int, resolution.split('x'))
-	return width, height
+	width, _, height = resolution.partition('x')
+
+	if width.isdigit() and height.isdigit():
+		return int(width), int(height)
+	return 0, 0
 
 
 def detect_frame_orientation(vision_frame : VisionFrame) -> Orientation:
@@ -228,6 +213,18 @@ def detect_frame_orientation(vision_frame : VisionFrame) -> Orientation:
 	if width > height:
 		return 'landscape'
 	return 'portrait'
+
+
+def is_vision_frame(vision_frame : VisionFrame) -> bool:
+	return numpy.ndim(vision_frame) == 3
+
+
+def is_vision_frames(vision_frames : List[VisionFrame]) -> bool:
+	for vision_frame in vision_frames:
+		if not is_vision_frame(vision_frame):
+			return False
+
+	return bool(vision_frames)
 
 
 def restrict_frame(vision_frame : VisionFrame, resolution : Resolution) -> VisionFrame:
@@ -292,6 +289,7 @@ def match_frame_color(source_vision_frame : VisionFrame, target_vision_frame : V
 
 	for color_difference_size in color_difference_sizes:
 		source_vision_frame = equalize_frame_color(source_vision_frame, target_vision_frame, normalize_resolution((color_difference_size, color_difference_size)))
+
 	target_vision_frame = equalize_frame_color(source_vision_frame, target_vision_frame, target_vision_frame.shape[:2][::-1])
 	return target_vision_frame
 
@@ -321,8 +319,18 @@ def create_empty_vision_frame() -> VisionFrame:
 	return numpy.zeros((1, 1, 3)).astype(numpy.uint8)
 
 
-def is_vision_frame(vision_frame : VisionFrame) -> bool:
-	return numpy.ndim(vision_frame) == 3
+def from_buffer(vision_buffer : Buffer) -> Optional[VisionFrame]:
+	if vision_buffer:
+		return cv2.imdecode(numpy.frombuffer(vision_buffer, numpy.uint8), cv2.IMREAD_COLOR)
+	return None
+
+
+def to_buffer(vision_frame : VisionFrame) -> Buffer:
+	is_success, vision_buffer = cv2.imencode('.jpg', vision_frame)
+
+	if is_success:
+		return vision_buffer.tobytes()
+	return bytes()
 
 
 def create_tile_frames(vision_frame : VisionFrame, size : Size) -> Tuple[List[VisionFrame], int, int]:

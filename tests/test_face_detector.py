@@ -1,16 +1,19 @@
 
 import pytest
 
-from facefusion import face_detector, ffmpeg, ffmpeg_builder, process_manager, state_manager
+from facefusion import face_detector, ffmpeg, ffmpeg_builder, inference_manager, process_manager, state_manager
 from facefusion.download import conditional_download
 from facefusion.face_detector import detect_with_retinaface, detect_with_scrfd, detect_with_yolo_face, detect_with_yunet
 from facefusion.face_helper import apply_nms, get_nms_threshold
 from facefusion.vision import read_static_image
-from .helper import get_test_example_file, get_test_examples_directory
+from tests.assert_helper import get_test_example_file, get_test_examples_directory
 
 
 @pytest.fixture(scope = 'module', autouse = True)
 def before_all() -> None:
+	state_manager.init()
+	inference_manager.init()
+
 	process_manager.start()
 	conditional_download(get_test_examples_directory(),
 	[
@@ -27,7 +30,7 @@ def before_all() -> None:
 				],
 				ffmpeg_builder.set_output(get_test_example_file('source-' + str(crop_scale) + 'crop.jpg'))
 			)
-		)
+		).wait()
 
 	state_manager.init_item('execution_device_ids', [ 0 ])
 	state_manager.init_item('execution_providers', [ 'cpu' ])
@@ -37,6 +40,23 @@ def before_all() -> None:
 	state_manager.init_item('face_detector_score', 0.5)
 
 	face_detector.pre_check()
+
+	conditional_download(get_test_examples_directory(),
+	[
+		'https://github.com/facefusion/facefusion-assets/releases/download/examples-3.0.0/source.jpg'
+	])
+
+	for crop_scale in [ 80, 70, 60 ]:
+		ffmpeg.run_ffmpeg(
+			ffmpeg_builder.chain(
+				ffmpeg_builder.set_input(get_test_example_file('source.jpg')),
+				[
+					'-vf',
+					'crop=iw*0.' + str(crop_scale) + ':ih*0.' + str(crop_scale)
+				],
+				ffmpeg_builder.set_output(get_test_example_file('source-' + str(crop_scale) + 'crop.jpg'))
+			)
+		).wait()
 
 
 @pytest.fixture(autouse = True)

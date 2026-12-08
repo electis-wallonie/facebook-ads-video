@@ -42,15 +42,6 @@ def get_file_format(file_path : str) -> Optional[str]:
 	return None
 
 
-def same_file_extension(first_file_path : str, second_file_path : str) -> bool:
-	first_file_extension = get_file_extension(first_file_path)
-	second_file_extension = get_file_extension(second_file_path)
-
-	if first_file_extension and second_file_extension:
-		return get_file_extension(first_file_path) == get_file_extension(second_file_path)
-	return False
-
-
 def is_file(file_path : str) -> bool:
 	if file_path:
 		return os.path.isfile(file_path)
@@ -176,6 +167,13 @@ def create_directory(directory_path : str) -> bool:
 	if directory_path and not is_file(directory_path):
 		os.makedirs(directory_path, exist_ok = True)
 		return is_directory(directory_path)
+	return False
+
+
+def move_directory(directory_path : str, move_path : str) -> bool:
+	if is_directory(directory_path):
+		shutil.move(directory_path, move_path)
+		return is_directory(move_path)
 	return False
 
 

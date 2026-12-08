@@ -1,42 +1,85 @@
-from typing import Any, Union
+import os
+from copy import deepcopy
+from typing import Union
 
-from facefusion.app_context import detect_app_context
-from facefusion.processors.types import ProcessorState, ProcessorStateKey, ProcessorStateSet
-from facefusion.types import State, StateKey, StateSet
+from facefusion import store_creator
+from facefusion.processors.types import ProcessorState, ProcessorStateKey
+from facefusion.session_context import get_session_id, resolve_local_id
+from facefusion.session_manager import resolve_owner_id
+from facefusion.types import Args, SessionId, State, StateKey, StateValue, Store
 
-STATE_SET : Union[StateSet, ProcessorStateSet] =\
-{
-	'cli': {}, #type:ignore[assignment]
-	'ui': {} #type:ignore[assignment]
-}
+STATE_SET : Store = store_creator.create_store({})
+
+
+def init() -> None:
+	session_id = get_session_id()
+	local_id = resolve_local_id()
+
+	if session_id == local_id:
+		store_creator.init_content(STATE_SET, session_id)
+	else:
+		store_creator.set_content(STATE_SET, session_id, deepcopy(store_creator.get_content(STATE_SET, local_id)))
 
 
 def get_state() -> Union[State, ProcessorState]:
-	app_context = detect_app_context()
-	return STATE_SET.get(app_context)
+	session_id = get_session_id()
+
+	return store_creator.get_content(STATE_SET, session_id)
 
 
-def sync_state() -> None:
-	STATE_SET['cli'] = STATE_SET.get('ui') #type:ignore[assignment]
+def set_state(state : Union[State, ProcessorState]) -> None:
+	session_id = get_session_id()
+	store_creator.set_content(STATE_SET, session_id, state)
 
 
-def init_item(key : Union[StateKey, ProcessorStateKey], value : Any) -> None:
-	STATE_SET['cli'][key] = value #type:ignore[literal-required]
-	STATE_SET['ui'][key] = value #type:ignore[literal-required]
+def clone_state() -> None:
+	session_id = get_session_id()
+	owner_id = resolve_owner_id()
+	store_creator.set_content(STATE_SET, session_id, deepcopy(store_creator.get_content(STATE_SET, owner_id)))
 
 
-def get_item(key : Union[StateKey, ProcessorStateKey]) -> Any:
-	return get_state().get(key) #type:ignore[literal-required]
+def clear() -> None:
+	session_id = get_session_id()
+	store_creator.init_content(STATE_SET, session_id)
 
 
-def set_item(key : Union[StateKey, ProcessorStateKey], value : Any) -> None:
-	app_context = detect_app_context()
-	STATE_SET[app_context][key] = value #type:ignore[literal-required]
+def destroy(session_id : SessionId) -> None:
+	store_creator.delete_content(STATE_SET, session_id)
 
 
-def sync_item(key : Union[StateKey, ProcessorStateKey]) -> None:
-	STATE_SET['cli'][key] = STATE_SET.get('ui').get(key) #type:ignore[literal-required]
+def collect_state(args : Args) -> Union[State, ProcessorState]:
+	state =\
+	{
+		key: get_item(key) for key in args
+	}
+	return state #type:ignore[return-value]
+
+
+def init_item(key : Union[StateKey, ProcessorStateKey], value : StateValue) -> None:
+	get_state()[key] = value #type:ignore[literal-required]
+
+
+def get_item(key : Union[StateKey, ProcessorStateKey]) -> StateValue:
+	return get_state().get(key)
+
+
+def set_item(key : Union[StateKey, ProcessorStateKey], value : StateValue) -> None:
+	get_state()[key] = value #type:ignore[literal-required]
 
 
 def clear_item(key : Union[StateKey, ProcessorStateKey]) -> None:
 	set_item(key, None)
+
+
+def get_jobs_path() -> str:
+	jobs_path = get_item('jobs_path')
+	owner_id = resolve_owner_id()
+
+	return os.path.join(jobs_path, owner_id)
+
+
+def get_temp_path() -> str:
+	temp_path = get_item('temp_path')
+	owner_id = resolve_owner_id()
+
+	return os.path.join(temp_path, owner_id)

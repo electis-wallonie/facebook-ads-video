@@ -1,18 +1,24 @@
 import numpy
 import pytest
 
-from facefusion import face_classifier, face_detector, face_landmarker, face_recognizer, state_manager
+from facefusion import face_aligner, face_classifier, face_detector, face_recognizer, face_store, inference_manager, state_manager, video_manager
 from facefusion.common_helper import get_first, get_last
 from facefusion.download import conditional_download
 from facefusion.face_creator import get_many_faces, get_one_face
-from facefusion.face_store import clear_faces
 from facefusion.face_tracker import create_face_tracks, select_face_track, track_faces
 from facefusion.vision import read_static_video_frame, select_video_frames
-from .helper import get_test_example_file, get_test_examples_directory
+from tests.assert_helper import get_test_example_file, get_test_examples_directory
 
 
 @pytest.fixture(scope = 'module', autouse = True)
 def before_all() -> None:
+	state_manager.init()
+	inference_manager.init()
+
+	face_store.init()
+
+	video_manager.init()
+
 	conditional_download(get_test_examples_directory(),
 	[
 		'https://github.com/facefusion/facefusion-assets/releases/download/examples-3.0.0/target-240p.mp4'
@@ -26,13 +32,13 @@ def before_all() -> None:
 	state_manager.init_item('face_detector_size', '640x640')
 	state_manager.init_item('face_detector_margin', (0, 0, 0, 0))
 	state_manager.init_item('face_detector_score', 0.5)
-	state_manager.init_item('face_landmarker_model', 'many')
-	state_manager.init_item('face_landmarker_score', 0.5)
+	state_manager.init_item('face_aligner_model', 'many')
+	state_manager.init_item('face_aligner_score', 0.5)
 	state_manager.init_item('face_tracker_score', 0.3)
 
 	face_classifier.pre_check()
 	face_detector.pre_check()
-	face_landmarker.pre_check()
+	face_aligner.pre_check()
 	face_recognizer.pre_check()
 
 
@@ -40,9 +46,10 @@ def before_all() -> None:
 def before_each() -> None:
 	face_classifier.clear_inference_pool()
 	face_detector.clear_inference_pool()
-	face_landmarker.clear_inference_pool()
+	face_aligner.clear_inference_pool()
 	face_recognizer.clear_inference_pool()
-	clear_faces()
+
+	face_store.clear()
 
 
 def test_track_faces() -> None:
